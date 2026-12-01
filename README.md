@@ -51,6 +51,13 @@ Every answer starts with 🤖, and the AI never claims to be you, so students al
 4. In the same section, write your name, how you teach, and paste your course notes.
 5. In each class group, send `.ai on` and `.topic JSS2 Mathematics` (or use the dashboard).
 
+### Live classes
+
+- **You start one:** `.teach SQL injection`. The bot asks *"Who is online? React to this message"*. When enough people react (3 by default, `.classsize 4` to change), it teaches the topic in 3 to 5 short parts about a minute apart, posts a quiz poll, and reveals the answer a few minutes later. Students can ask questions during the class by tagging the bot or replying to any part. If not enough people react within 20 minutes, the class is postponed. `.start` begins at once, and `.endclass` stops it.
+- **Students ask for one:** any day, a student tags the bot with *"teach us XSS"*, *"can you explain port scanning"* or *"give us a class on Linux"*, and the same who-is-online flow starts. There is one class at a time, and students can start up to 3 a day. Turn this off with `.studentclasses off`.
+- **Daily class:** `.syllabus Networking basics; Linux; Nmap; Web basics` sets the order, and `.daily 18:00` starts a class on the next topic every day at that time (`.timezone Africa/Lagos` first).
+- **Auto-answer:** `.autoanswer on` makes the bot answer any student message that looks like a question, with no tag needed. It skips replies to other people, messages that tag someone, and the teacher's own messages, and stays silent when a student hits a limit.
+
 **Limits that keep it free:** one question every 15 seconds per student, 25 per student a day, 400 per group a day, and 800 in total a day (`AI_DAILY_LIMIT`). Free plans can change, so check the providers' pages.
 
 **Privacy:** students' questions and your notes are sent to the AI provider to get an answer. Tell your students, and don't put private information in the notes.
@@ -100,7 +107,7 @@ Send `.menu` in a group for the full list. Reply to a person, tag them or add th
 | Protection | `.status` `.shield` `.antibug` `.antispam` `.antiraid` `.antitag` `.antibot` `.antiword` `.antifake` (each `on`/`off`), `.antilink off/invites/all`, `.addword` `.delword` `.words`, `.allowcc 234,233`, `.set warnlimit 3`, `.scan` |
 | Members | `.kick` `.ban` `.unban` `.warn` `.unwarn` `.warnings` `.mute 30` `.unmute` `.promote` `.demote` `.add` `.del` |
 | Group | `.lock`/`.close` `.unlock`/`.open` `.autoclose 22:00` `.autoopen 06:00` `.tagall` `.hidetag` `.admins` `.groupinfo` `.link` `.resetlink` `.setname` `.setdesc` `.setrules` `.welcome` `.goodbye` `.requests` `.approve` `.reject` `.active` `.inactive` `.poll Q \| A \| B` |
-| AI teacher | `.ask` (everyone) `.ai on/off` `.topic` `.lesson topic` `.quiz topic` `.reveal`, and owner-only `.myname` `.persona` `.note` `.notes` `.clearnotes` `.forgetstyle` |
+| AI teacher | `.ask` (everyone) `.ai on/off` `.autoanswer on/off` `.topic` `.teach topic` `.start` `.endclass` `.classsize 3` `.daily 18:00` `.syllabus a; b; c` `.studentclasses on/off` `.lesson topic` `.quiz topic` `.reveal`, and owner-only `.myname` `.persona` `.note` `.notes` `.clearnotes` `.forgetstyle` |
 | Owner | `.access owner/admins` `.addowner` `.delowner` `.owners` `.trust` `.untrust` `.trusted` `.timezone Africa/Lagos` |
 
 ## Settings
@@ -142,7 +149,7 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 73 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 85 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
 

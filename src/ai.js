@@ -318,6 +318,46 @@ class Teacher {
     return forWhatsApp(text);
   }
 
+  /** a whole class: 3-5 short parts and a quiz question */
+  async classPlan(group, topic) {
+    const raw = await this.run(() => this.call([
+      { role: 'system', content: this.system(group) },
+      { role: 'user', content: [
+        `Prepare a short live class for the group on: ${clean(topic).slice(0, 200)}`,
+        'It will be posted as separate WhatsApp messages about a minute apart.',
+        'Make 3 to 5 parts that build on each other: start simple, give a practical example (legal labs only), cover how to defend, and end with a small task.',
+        'Each part under 120 words. Then one multiple-choice question that checks the main idea.',
+        'Reply with JSON only, no other text:',
+        '{"parts": [{"title": "...", "text": "..."}], "quiz": {"question": "...", "options": ["...", "...", "...", "..."], "answer": <index 0-3>, "why": "one sentence"}}'
+      ].join('\n') }
+    ], 4000));
+    this.usage().count++;
+    this.store.save();
+    let plan;
+    try {
+      const m = raw.match(/\{[\s\S]*\}/);
+      plan = JSON.parse(m ? m[0] : raw);
+    } catch {
+      // Not JSON: still teach, as one part, rather than fail the class.
+      return { parts: [{ title: clean(topic).slice(0, 80), text: forWhatsApp(raw) }], quiz: null };
+    }
+    const parts = (Array.isArray(plan.parts) ? plan.parts : [])
+      .filter((p) => p && typeof p.text === 'string' && p.text.trim())
+      .slice(0, 6)
+      .map((p, i) => ({ title: clean(String(p.title || `Part ${i + 1}`)).slice(0, 80), text: forWhatsApp(p.text) }));
+    if (!parts.length) throw new AiError('the AI returned an empty class', false);
+    let quiz = null;
+    const q = plan.quiz;
+    if (q && typeof q.question === 'string' && Array.isArray(q.options)) {
+      const options = q.options.map((o) => clean(String(o)).slice(0, 100)).filter(Boolean);
+      const answer = Number(q.answer);
+      if (options.length >= 2 && options.length <= 6 && Number.isInteger(answer) && options[answer]) {
+        quiz = { question: clean(q.question).slice(0, 230), options, answer, why: clean(String(q.why || '')).slice(0, 400) };
+      }
+    }
+    return { parts, quiz };
+  }
+
   /** one multiple-choice question as { question, options, answer, why } */
   async quiz(group, topic) {
     const raw = await this.run(() => this.call([

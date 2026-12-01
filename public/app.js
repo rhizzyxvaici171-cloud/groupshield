@@ -10,11 +10,12 @@ const el = (tag, props = {}, ...kids) => {
 const TOGGLES = [
   ['enabled', 'Protection on'], ['antibug', 'Bug messages'], ['antispam', 'Spam and floods'],
   ['antiraid', 'Raids'], ['antitag', 'Status tags'], ['antibot', 'Other bots'],
-  ['antiword', 'Banned words'], ['antifake', 'Foreign numbers'], ['ai', 'AI teacher'], ['welcome', 'Welcome message'], ['goodbye', 'Goodbye message']
+  ['antiword', 'Banned words'], ['antifake', 'Foreign numbers'], ['ai', 'AI teacher'], ['aiAuto', 'AI answers questions automatically'],
+  ['studentClasses', 'Students can ask for a class'], ['welcome', 'Welcome message'], ['goodbye', 'Goodbye message']
 ];
 const NUMBERS = [
   ['warnLimit', 'Warnings before removal'], ['floodCount', 'Flood: messages'], ['floodSeconds', 'Flood: seconds'],
-  ['raidJoins', 'Raid: joins per minute'], ['lockMinutes', 'Lockdown minutes']
+  ['raidJoins', 'Raid: joins per minute'], ['lockMinutes', 'Lockdown minutes'], ['classMin', 'Class: reactions to start']
 ];
 const STATUS = {
   starting: 'Starting', scan: 'Not linked', connecting: 'Connecting', connected: 'Protecting',
@@ -183,7 +184,7 @@ function groupCard(g, bounds) {
     input.addEventListener('change', () => save(g.id, name, Number(input.value)));
     fields.append(el('label', {}, label, input));
   }
-  for (const [name, label] of [['autoClose', 'Close every day at'], ['autoOpen', 'Open every day at']]) {
+  for (const [name, label] of [['autoClose', 'Close every day at'], ['autoOpen', 'Open every day at'], ['dailyTime', 'Daily class at']]) {
     const input = el('input', { type: 'time', value: s[name] });
     input.addEventListener('change', () => save(g.id, name, input.value));
     fields.append(el('label', {}, label, input));
@@ -198,11 +199,14 @@ function groupCard(g, bounds) {
   rules.addEventListener('change', () => save(g.id, 'rules', rules.value));
   const words = el('textarea', { rows: 2, value: s.words.join(', '), placeholder: 'Comma separated' });
   words.addEventListener('change', () => save(g.id, 'words', words.value));
+  const syllabus = el('textarea', { rows: 4, value: s.syllabus.join('\n'), placeholder: 'One topic per line, in teaching order. The daily class goes through them one a day.' });
+  syllabus.addEventListener('change', () => save(g.id, 'syllabus', syllabus.value));
 
   const badge = el('span', { className: g.botAdmin ? 'badge ok' : 'badge bad', textContent: g.botAdmin ? 'Bot is admin' : 'Make the bot an admin' });
   return el('details', { className: 'card' },
     el('summary', {}, el('b', { textContent: g.name }), el('span', { className: 'hint', textContent: `${g.members} members` }), badge),
-    toggles, fields, el('label', {}, 'Rules', rules), el('label', { className: 'gap' }, 'Banned words', words));
+    toggles, fields, el('label', {}, 'Rules', rules), el('label', { className: 'gap' }, 'Banned words', words),
+    el('label', { className: 'gap' }, 'Syllabus for the daily class', syllabus));
 }
 
 function render(s) {

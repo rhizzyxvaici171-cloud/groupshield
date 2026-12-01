@@ -5,6 +5,7 @@ const { mergeThresholds, DEFAULT_THRESHOLDS } = require('./thresholds');
 const ids = require('./ids');
 const policy = require('./policy');
 const { BotWatch, looksLikeCommand, findWord } = require('./botwatch');
+const { Classroom, teachRequest } = require('./classroom');
 
 const RANK = { none: 0, low: 1, medium: 2, high: 3, critical: 4 };
 const FRESH_SECONDS = 120;
@@ -67,6 +68,7 @@ class Guard {
     this.teacher = teacher || null;
     this.aiAnswers = new Set(); // ids of the AI's own answers, for follow-up replies
     this.quizzes = new Map(); // group -> last quiz, for .reveal
+    this.classroom = new Classroom({ guard: this, timing: config.classTiming });
     this.sock = sock;
     this.config = config;
     this.store = store;
@@ -258,7 +260,35 @@ class Guard {
         if (late < 0 || late > 10 || !this.store.claimSchedule(jid, what, clock.day)) continue;
         if (await this.queue.run(`auto${what}`, () => this.sock.groupSettingUpdate(jid, setting))) await this.send(jid, text);
       }
+      // The daily class: the next topic from the syllabus, at the set time.
+      if (s.dailyTime && s.ai && s.syllabus.length && this.teacher && this.teacher.ready && !this.classroom.active(jid)) {
+        const late = clock.minutes - toMinutes(s.dailyTime);
+        if (late >= 0 && late <= 10 && this.store.claimSchedule(jid, 'lesson', clock.day)) {
+          const next = this.store.nextTopic(jid);
+          if (next) await this.classroom.announce(jid, `${next.topic} (lesson ${next.number} of ${next.of})`, { by: 'daily' });
+        }
+      }
     }
+  }
+
+  /** reactions: used to count who is online for a class */
+  async onReactions(list) {
+    for (const r of list || []) {
+      try {
+        const group = r && r.key && r.key.remoteJid;
+        if (!ids.isGroup(group) || !r.reaction) continue;
+        const by = r.reaction.key || {};
+        const reactor = by.fromMe ? ids.selfIds(this.sock)[0] : ids.normalize(by.participant || by.remoteJid);
+        await this.classroom.onReaction(group, r.key.id, reactor, r.reaction.text || '');
+      } catch (e) {
+        this.logger.warn({ error: e.message }, 'reaction check failed');
+      }
+    }
+  }
+
+  markAiAnswer(id) {
+    this.aiAnswers.add(id);
+    if (this.aiAnswers.size > 500) this.aiAnswers.delete(this.aiAnswers.values().next().value);
   }
 
   // ------------------------------------------------------------- messages
@@ -302,9 +332,11 @@ class Guard {
     const owner = this.isOwner(sender, fromMe);
     const trusted = owner || this.store.isWhitelisted(sender);
     const text = policy.commandText(msg.message);
-    const c = { msg, chat, group, sender, s, meta, senderAdmin, owner, fresh, text };
+    // Reactions are checked for payloads but are not messages: no flood, no commands.
+    const reaction = !!msg.message.reactionMessage;
+    const c = { msg, chat, group, sender, s, meta, senderAdmin, owner, fresh, text, reaction };
 
-    if (group && fresh && !fromMe) this.store.count(chat, this.member(meta, sender).jid);
+    if (group && fresh && !fromMe && !reaction) this.store.count(chat, this.member(meta, sender).jid);
     const aiOn = group && fresh && !edit && s.ai && this.teacher && this.teacher.ready;
 
     // Moderation comes first and covers commands too, so starting a payload
@@ -314,7 +346,7 @@ class Guard {
       if (hit) return hit;
     }
 
-    if (!fresh || edit || !this.commands) return null;
+    if (!fresh || edit || reaction || !this.commands) return null;
 
     // Our own commands: obeyed only from people allowed to give them.
     if (text.startsWith(this.config.prefix) && text.length < 2500) {
@@ -348,7 +380,15 @@ class Guard {
 
     if (aiOn) {
       const asked = this.aiQuestion(msg, text);
-      if (asked) return this.askAi({ ...c, question: asked.question, quoted: asked.quoted });
+      if (asked) {
+        const topic = asked.tagged && teachRequest(asked.question);
+        if (topic) return this.requestClass(c, topic);
+        return this.askAi({ ...c, question: asked.question, quoted: asked.quoted });
+      }
+      // Auto-answer: a plain question from a student, not aimed at anyone else.
+      if (s.aiAuto && !owner && this.looksLikeQuestion(msg, text)) {
+        return this.askAi({ ...c, question: text, quoted: '', auto: true });
+      }
       this.teacher.noteLine(chat, owner ? 'Teacher' : 'Student', policy.visibleText(msg.message));
       if (owner) this.teacher.learnStyle(text);
     }
@@ -366,7 +406,31 @@ class Guard {
     if (question.length < 2) return null;
     const q = ctx.quotedMessage;
     const quoted = q ? policy.visibleText({ ...q }) : '';
-    return { question, quoted };
+    return { question, quoted, tagged };
+  }
+
+  /** a question to the group in general (auto-answer), not one aimed at a person */
+  looksLikeQuestion(msg, text) {
+    const t = String(text || '').trim();
+    if (t.length < 8 || t.length > 600 || t.startsWith(this.config.prefix) || /https?:\/\//i.test(t)) return false;
+    const ctx = policy.contextInfo(msg.message);
+    if (ctx.stanzaId || (Array.isArray(ctx.mentionedJid) && ctx.mentionedJid.length)) return false;
+    if (t.split(/\s+/).length < 3) return false;
+    return /\?\s*$/.test(t) || /^(what|how|why|when|where|who|which|explain|define|can someone|can anyone|is it|is there|does|do i|do we|should|what's|whats)\b/i.test(t);
+  }
+
+  /** a student (or the owner) tagged the bot asking for a class on a topic */
+  async requestClass(c, topic) {
+    const { msg, chat, owner, s } = c;
+    const reply = (t) => this.send(chat, t, { quoted: msg });
+    if (this.classroom.active(chat)) return reply(`🤖 A class on *${this.classroom.active(chat).topic}* is already running. Let's finish that first.`).then(() => ({ class: 'busy' }));
+    if (!owner) {
+      if (!s.studentClasses) return reply('🤖 Only the teacher can start classes here. Ask me a question instead!').then(() => ({ class: 'off' }));
+      if (!this.classroom.canStudentStart(chat)) return reply("🤖 We've had enough classes for today. Ask me again tomorrow, or ask a question now!").then(() => ({ class: 'limit' }));
+      this.classroom.countStudentStart(chat);
+    }
+    await this.classroom.announce(chat, topic, { by: owner ? 'owner' : 'student', quoted: msg });
+    return { class: 'announced', topic };
   }
 
   /** ask the AI teacher and post the answer as a reply */
@@ -376,14 +440,13 @@ class Guard {
     const res = await this.teacher.answer({ group: chat, student: t.jid, studentName: msg.pushName, question: c.question, quoted: c.quoted });
     if (res.failed) this.logger.warn({ error: res.failed }, 'AI could not answer');
     if (!res.text) return { ai: 'not set up' };
+    // Auto-answers stay quiet when limited, so a busy group is not spammed.
+    if (res.limited && c.auto) return { ai: 'limited' };
     this.teacher.noteLine(chat, 'Student', c.question);
     if (!res.limited) this.teacher.noteLine(chat, 'Assistant', res.text);
     await this.send(chat, `🤖 ${res.text}`, {
       quoted: msg,
-      onSent: (id) => {
-        this.aiAnswers.add(id);
-        if (this.aiAnswers.size > 500) this.aiAnswers.delete(this.aiAnswers.values().next().value);
-      }
+      onSent: (id) => this.markAiAnswer(id)
     });
     return { ai: res.limited ? 'limited' : 'answered' };
   }
@@ -421,7 +484,7 @@ class Guard {
     if (s.antitag && policy.isStatusTag(msg.message)) reason = 'tagging this group in a status is not allowed';
     else if (policy.hasLink(msg.message, s.antilink)) reason = s.antilink === 'all' ? 'links are not allowed here' : 'invite links and channel promotions are not allowed here';
     else if (s.antiword && (word = findWord(policy.visibleText(msg.message), s.words))) reason = 'that word is not allowed here';
-    else if (s.antispam && fresh) {
+    else if (s.antispam && fresh && !c.reaction) {
       const f = this.flood.hit(chat, sender[0], msg.key, policy.visibleText(msg.message), s);
       if (f) {
         reason = f.kind === 'flood' ? 'too many messages too fast' : 'repeating the same message';

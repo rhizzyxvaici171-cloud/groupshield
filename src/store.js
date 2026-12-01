@@ -16,6 +16,11 @@ const GROUP_DEFAULTS = {
   goodbye: false,
   ai: false,
   aiTopic: '',
+  aiAuto: false,
+  studentClasses: true,
+  classMin: 3,
+  dailyTime: '',
+  syllabus: [],
   rules: '',
   words: [],
   allowedCodes: '',
@@ -31,7 +36,7 @@ const GROUP_DEFAULTS = {
 
 const BOUNDS = {
   warnLimit: [1, 10], floodCount: [4, 50], floodSeconds: [3, 60],
-  raidJoins: [3, 100], raidSeconds: [10, 600], lockMinutes: [1, 1440]
+  raidJoins: [3, 100], raidSeconds: [10, 600], lockMinutes: [1, 1440], classMin: [1, 50]
 };
 
 const STRIKE_KINDS = ['rule', 'cmd'];
@@ -65,7 +70,12 @@ function cleanSetting(name, value) {
   if (name === 'aiTopic') return typeof value === 'string' ? value.trim().slice(0, 200) : undefined;
   if (name === 'words') return cleanWords(value);
   if (name === 'allowedCodes') return cleanCodes(value);
-  if (name === 'autoClose' || name === 'autoOpen') return value === '' || TIME.test(value) ? value : undefined;
+  if (name === 'syllabus') {
+    const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[;\n]/) : null;
+    if (!list) return undefined;
+    return list.map((t) => String(t).trim().slice(0, 120)).filter((t) => t.length >= 2).slice(0, 100);
+  }
+  if (name === 'autoClose' || name === 'autoOpen' || name === 'dailyTime') return value === '' || TIME.test(value) ? value : undefined;
   if (Object.hasOwn(BOUNDS, name)) {
     const n = Number(value);
     const [lo, hi] = BOUNDS[name];
@@ -309,6 +319,17 @@ class Store {
   isLocked(jid) {
     const g = this.state.groups[jid];
     return !!(g && g.lockedUntil);
+  }
+
+  /** the next topic from the syllabus, moving the pointer on */
+  nextTopic(jid) {
+    const list = this.settings(jid).syllabus;
+    if (!list.length) return null;
+    const g = this._group(jid);
+    const i = (g.syllabusNext || 0) % list.length;
+    g.syllabusNext = i + 1;
+    this.save(true);
+    return { topic: list[i], number: i + 1, of: list.length };
   }
 
   /** true once per day per group and event, so a schedule fires only once */

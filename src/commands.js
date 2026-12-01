@@ -22,6 +22,8 @@ const SWITCHES = {
   antiword: ['antiword', 'banned words'],
   antifake: ['antifake', 'numbers from other countries'],
   ai: ['ai', 'AI teacher answers questions'],
+  autoanswer: ['aiAuto', 'answer any question, no tag needed'],
+  studentclasses: ['studentClasses', 'students may ask for a class'],
   welcome: ['welcome', 'welcome message'],
   goodbye: ['goodbye', 'goodbye message']
 };
@@ -342,6 +344,44 @@ def('reveal', 'admin', 'AI teacher', 'show the answer to the last quiz', async (
   const q = x.guard.quizzes.get(x.chat);
   if (!q) return x.reply(`No quiz yet. Start one with ${x.p}quiz topic`);
   return x.guard.send(x.chat, `✅ *Answer:* ${q.options[q.answer]}${q.why ? `\n${q.why}` : ''}`);
+});
+def('teach', 'admin', 'AI teacher', 'topic - start a live class (asks who is online first)', async (x) => {
+  const t = x.guard.teacher;
+  if (!t || !t.ready) return x.reply(AI_OFF);
+  if (!x.rest) return x.reply(`Use ${x.p}teach SQL injection`);
+  const r = await x.guard.classroom.announce(x.chat, x.rest.slice(0, 120), { by: 'owner' });
+  if (r.error) return x.reply(`${r.error} End it with ${x.p}endclass`);
+  return null;
+}, { aliases: ['class'] });
+def('start', 'admin', 'AI teacher', 'start the waiting class now', async (x) => {
+  const r = await x.guard.classroom.start(x.chat);
+  if (r.error) return x.reply(r.error);
+  return null;
+});
+def('endclass', 'admin', 'AI teacher', 'stop the class', async (x) => {
+  return x.reply(x.guard.classroom.end(x.chat) ? '🛑 Class ended.' : 'No class is running.');
+});
+def('classsize', 'admin', 'AI teacher', 'number - reactions needed to start', async (x) => {
+  if (!x.store.set(x.chat, 'classMin', Number(x.arg))) return x.reply(`Use ${x.p}classsize 3 (1 to 50). Now: ${x.s.classMin}`);
+  return x.reply(`✅ A class starts when ${x.arg} ${x.arg === '1' ? 'person reacts' : 'people react'}.`);
+});
+def('daily', 'admin', 'AI teacher', '18:00 or off - a class every day from the syllabus', async (x) => {
+  const v = x.arg === 'off' ? '' : x.arg;
+  if (!x.store.set(x.chat, 'dailyTime', v)) return x.reply(`Use ${x.p}daily 18:00 (24-hour time) or ${x.p}daily off`);
+  if (!v) return x.reply('⏰ Daily class is off.');
+  const extra = x.s.syllabus.length ? '' : `\nAdd topics first: ${x.p}syllabus Topic one; Topic two; Topic three`;
+  return x.reply(`⏰ Every day at ${v} (${x.store.state.timezone}) I'll start a class on the next syllabus topic.${extra}`);
+});
+def('syllabus', 'admin', 'AI teacher', 'topic; topic; topic - the daily class order', async (x) => {
+  if (!x.rest) {
+    const list = x.s.syllabus;
+    return x.reply(list.length ? `📚 *Syllabus* (${list.length})\n${list.map((t, i) => `${i + 1}. ${t}`).join('\n')}` : `No syllabus yet. Use ${x.p}syllabus Networking basics; Linux; Nmap; Web basics`);
+  }
+  x.store.set(x.chat, 'syllabus', x.rest);
+  const g = x.store._group(x.chat);
+  g.syllabusNext = 0;
+  x.store.save(true);
+  return x.reply(`✅ Saved ${x.store.settings(x.chat).syllabus.length} topics. The daily class starts from topic 1.`);
 });
 def('persona', 'owner', 'AI teacher', 'text - how you teach and talk', async (x) => {
   if (!x.rest) return x.reply(`Describe how you teach, for example:\n${x.p}persona I teach JSS2 maths. I am patient, use Nigerian everyday examples, and always ask a check question.\n\nNow: ${x.store.state.ai && x.store.state.ai.persona ? x.store.state.ai.persona : '(not set)'}`);

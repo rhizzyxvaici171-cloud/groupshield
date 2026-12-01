@@ -96,6 +96,7 @@ async function connect() {
   sock.ev.on('group-participants.update', (u) => guard.onParticipants(u));
   sock.ev.on('groups.update', (u) => guard.onGroups(u));
   sock.ev.on('group.join-request', (r) => guard.onJoinRequest(r));
+  sock.ev.on('messages.reaction', (list) => guard.onReactions(list));
 
   sock.ev.on('connection.update', async (u) => {
     if (app.sock !== sock) return;
