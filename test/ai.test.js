@@ -1,0 +1,207 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { Teacher, loadAiConfig, complete, forWhatsApp, systemPrompt, LIMITS } = require('../src/ai');
+const { Guard, ActionQueue } = require('../src/guard');
+const { Store } = require('../src/store');
+const commands = require('../src/commands');
+
+const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+const G = '120363000000000000@g.us';
+const BOT = '2340000000001@s.whatsapp.net';
+const OWNER = '2349999999999@s.whatsapp.net';
+const STUDENT = '2340000000003@s.whatsapp.net';
+let seq = 0;
+
+/** a fake AI service: replies in order, records what it was sent */
+function fakeAi(replies) {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body), auth: init.headers.Authorization });
+    const r = replies.length > 1 ? replies.shift() : replies[0];
+    const status = typeof r === 'number' ? r : 200;
+    return {
+      ok: status < 300,
+      status,
+      statusText: 'x',
+      json: async () => (status < 300 ? { choices: [{ message: { content: r } }] } : { error: { message: 'quota' } })
+    };
+  };
+  return { calls, fetchImpl };
+}
+
+function newStore() {
+  const mem = new Map();
+  return new Store({ get: (k) => mem.get(k) ?? null, set: (k, v) => mem.set(k, v) });
+}
+
+const twoProviders = loadAiConfig({ AI_PROVIDER: 'groq', AI_API_KEY: 'k1', AI_FALLBACK_PROVIDER: 'gemini', AI_FALLBACK_API_KEY: 'k2' });
+
+test('provider settings: presets, custom endpoints, nothing without a key', () => {
+  assert.equal(loadAiConfig({}).providers.length, 0);
+  const [a, b] = twoProviders.providers;
+  assert.equal(a.base, 'https://api.groq.com/openai/v1');
+  assert.equal(a.model, 'openai/gpt-oss-120b');
+  assert.equal(b.base, 'https://generativelanguage.googleapis.com/v1beta/openai');
+  const custom = loadAiConfig({ AI_API_KEY: 'k', AI_BASE_URL: 'https://example.test/v1/', AI_MODEL: 'm' }).providers[0];
+  assert.deepEqual([custom.name, custom.base, custom.model], ['custom', 'https://example.test/v1', 'm']);
+});
+
+test('a request uses the chat completions format', async () => {
+  const ai = fakeAi(['Hello']);
+  const text = await complete(twoProviders.providers[0], [{ role: 'user', content: 'hi' }], { fetchImpl: ai.fetchImpl });
+  assert.equal(text, 'Hello');
+  assert.equal(ai.calls[0].url, 'https://api.groq.com/openai/v1/chat/completions');
+  assert.equal(ai.calls[0].auth, 'Bearer k1');
+  assert.equal(ai.calls[0].body.model, 'openai/gpt-oss-120b');
+});
+
+test('out of free quota on one provider: the next one answers', async () => {
+  const ai = fakeAi([429, 'From the backup']);
+  const t = new Teacher({ config: { botName: 'B', prefix: '.' }, store: newStore(), logger: quiet, aiConfig: twoProviders, fetchImpl: ai.fetchImpl });
+  const r = await t.answer({ group: G, student: STUDENT, question: 'What is 2+2?' });
+  assert.equal(r.text, 'From the backup');
+  assert.match(ai.calls[1].url, /generativelanguage/);
+});
+
+test('a bad key is not retried elsewhere and students get a polite message', async () => {
+  const ai = fakeAi([401]);
+  const t = new Teacher({ config: { botName: 'B', prefix: '.' }, store: newStore(), logger: quiet, aiConfig: twoProviders, fetchImpl: ai.fetchImpl });
+  const r = await t.answer({ group: G, student: STUDENT, question: 'Why?' });
+  assert.equal(ai.calls.length, 1);
+  assert.match(r.text, /could not answer right now/);
+});
+
+test('answers are shaped for WhatsApp and can never ping people', () => {
+  const out = forWhatsApp('<think>hmm</think>## Title\n**bold** and __it__\n- one\n* two\n\n\n\nask @2348012345678');
+  assert.equal(out, '*Title*\n*bold* and _it_\n• one\n• two\n\nask @ 2348012345678');
+});
+
+test('the prompt carries the persona, notes and style, and stays honest', () => {
+  const p = systemPrompt({ botName: 'GS', teacher: 'Mr. R', persona: 'Patient, uses jollof examples', notes: 'Fractions: a/b', style: ['Oya, let us start'], topic: 'JSS2 Maths' });
+  for (const part of ['Mr. R', 'Patient, uses jollof examples', 'Fractions: a/b', 'Oya, let us start', 'JSS2 Maths', 'Never claim to be human']) assert.ok(p.includes(part), part);
+});
+
+test('limits: one question every few seconds per student, and a daily cap', async () => {
+  const ai = fakeAi(['ok']);
+  const t = new Teacher({ config: { botName: 'B', prefix: '.' }, store: newStore(), logger: quiet, aiConfig: { ...twoProviders, dailyLimit: 2 }, fetchImpl: ai.fetchImpl });
+  assert.equal((await t.answer({ group: G, student: STUDENT, question: 'a?' })).text, 'ok');
+  assert.match((await t.answer({ group: G, student: STUDENT, question: 'b?' })).text, /wait a few seconds/);
+  await t.answer({ group: G, student: 'x@s.whatsapp.net', question: 'c?' });
+  assert.match((await t.answer({ group: G, student: 'y@s.whatsapp.net', question: 'd?' })).text, /as many questions as it can today/);
+  assert.equal(ai.calls.length, 2);
+  assert.ok(LIMITS.perStudentDaily > 0);
+});
+
+test('student names and questions keep their language and emoji', async () => {
+  const ai = fakeAi(['ok']);
+  const t = new Teacher({ config: { botName: 'B', prefix: '.' }, store: newStore(), logger: quiet, aiConfig: twoProviders, fetchImpl: ai.fetchImpl });
+  await t.answer({ group: G, student: STUDENT, studentName: 'Adébáyọ̀ 🌟', question: 'Kí ni ìdáhùn? ‮' });
+  const sent = ai.calls[0].body.messages[1].content;
+  assert.ok(sent.includes('Adébáyọ̀ 🌟') && sent.includes('Kí ni ìdáhùn?'));
+  assert.ok(!sent.includes('‮'));
+});
+
+// ------------------------------------------------------------------ in the group
+
+function setup({ ai = fakeAi(['Photosynthesis is how plants make food.']), on = true, ready = true } = {}) {
+  const store = newStore();
+  if (on) store.set(G, 'ai', true);
+  const texts = [];
+  const polls = [];
+  const sock = {
+    user: { id: '2340000000001:5@s.whatsapp.net' },
+    sendMessage: async (jid, c, opts) => {
+      if (c.poll) polls.push(c.poll);
+      else if (!c.delete) texts.push({ jid, ...c, quoted: opts && opts.quoted });
+      return { key: { id: `OUT${++seq}` } };
+    },
+    groupParticipantsUpdate: async () => [{ status: '200' }],
+    groupMetadata: async () => ({ id: G, subject: 'Class', participants: [{ id: BOT, admin: 'admin' }, { id: OWNER, admin: 'superadmin' }, { id: STUDENT, admin: null }] })
+  };
+  const config = { botName: 'GroupShield', prefix: '.', owners: ['2349999999999'], dryRun: false, thresholds: {} };
+  const teacher = new Teacher({ config, store, logger: quiet, aiConfig: ready ? twoProviders : { providers: [], dailyLimit: 1 }, fetchImpl: ai.fetchImpl });
+  const guard = new Guard({ sock, config, store, logger: quiet, commands, teacher, queue: new ActionQueue(quiet, { gapMs: 0 }) });
+  const send = (message, from = STUDENT, id = `M${++seq}`) => guard.inspect({
+    key: { remoteJid: G, participant: from, id, fromMe: false },
+    pushName: 'Ada',
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    message: typeof message === 'string' ? { conversation: message } : message
+  }, 'notify');
+  return { guard, store, send, texts, polls, ai, teacher };
+}
+
+test('students can .ask without being warned for commanding the bot', async () => {
+  const { send, texts, store } = setup();
+  await send('.ask what is photosynthesis?');
+  assert.equal(texts.length, 1);
+  assert.match(texts[0].text, /^🤖 Photosynthesis/);
+  assert.ok(texts[0].quoted, 'the answer replies to the question');
+  assert.equal(store.strikes(G, [STUDENT], 'cmd'), 0);
+});
+
+test('tagging the bot asks a question; replying to its answer follows up', async () => {
+  const { send, texts, ai, teacher } = setup({ ai: fakeAi(['First answer', 'Follow-up answer']) });
+  await send({ extendedTextMessage: { text: '@2340000000001 why is the sky blue?', contextInfo: { mentionedJid: [BOT] } } });
+  assert.match(texts[0].text, /First answer/);
+  assert.match(ai.calls[0].body.messages[1].content, /why is the sky blue\?/);
+  assert.ok(!ai.calls[0].body.messages[1].content.includes('@2340000000001'));
+  const answerId = `OUT${seq}`;
+  teacher.lastAsk.clear();
+  await send({ extendedTextMessage: { text: 'what about at sunset?', contextInfo: { stanzaId: answerId, participant: BOT, quotedMessage: { conversation: '🤖 First answer' } } } });
+  assert.match(texts[1].text, /Follow-up answer/);
+  assert.match(ai.calls[1].body.messages[1].content, /replying to this earlier message/);
+});
+
+test('ordinary messages, and groups with the AI off, get no AI reply', async () => {
+  const off = setup({ on: false });
+  await off.send('.ask hello?');
+  await off.send({ extendedTextMessage: { text: '@2340000000001 hi', contextInfo: { mentionedJid: [BOT] } } });
+  assert.equal(off.texts.length, 0);
+  const on = setup();
+  await on.send('good morning class');
+  await on.send({ extendedTextMessage: { text: 'nice one', contextInfo: { stanzaId: 'SOMEONE', participant: STUDENT } } });
+  assert.equal(on.texts.length, 0);
+  assert.equal(on.ai.calls.length, 0);
+});
+
+test('with no AI key, students hear nothing and the owner is told how to set it up', async () => {
+  const { send, texts } = setup({ ready: false });
+  await send('.ask hello?');
+  assert.equal(texts.length, 0);
+  await send('.ask hello?', OWNER);
+  assert.match(texts[0].text, /not set up yet/);
+});
+
+test('the owner sets name, persona and notes; the AI learns from the owner\'s messages', async () => {
+  const { send, store, ai, teacher } = setup();
+  await send('.myname Mr. Rhizzy', OWNER);
+  await send('.persona I teach JSS2 maths and use market examples.', OWNER);
+  await send('.note A fraction has a numerator and a denominator.', OWNER);
+  await send('Oya class, open your books to page twelve and read quietly.', OWNER);
+  await send('.persona hijack', STUDENT);
+  assert.equal(store.state.ai.persona, 'I teach JSS2 maths and use market examples.');
+  assert.deepEqual(store.state.ai.style, ['Oya class, open your books to page twelve and read quietly.']);
+  teacher.lastAsk.clear();
+  await send('.ask what is a fraction?');
+  const system = ai.calls[0].body.messages[0].content;
+  for (const part of ['Mr. Rhizzy', 'market examples', 'numerator and a denominator', 'page twelve']) assert.ok(system.includes(part), part);
+});
+
+test('.quiz posts a poll and .reveal gives the answer', async () => {
+  const quiz = JSON.stringify({ question: 'What is 1/2 + 1/4?', options: ['3/4', '2/6', '1/8', '2/4'], answer: 0, why: 'Use a common denominator.' });
+  const { send, polls, texts } = setup({ ai: fakeAi([`Here you go:\n${quiz}`]) });
+  await send('.quiz fractions', OWNER);
+  assert.deepEqual(polls[0].values, ['3/4', '2/6', '1/8', '2/4']);
+  assert.match(polls[0].name, /1\/2 \+ 1\/4/);
+  await send('.reveal', OWNER);
+  assert.match(texts.at(-1).text, /Answer:\* 3\/4\nUse a common denominator/);
+});
+
+test('a malformed quiz from the AI is reported, not posted', async () => {
+  const { send, polls, texts } = setup({ ai: fakeAi(['{"question": "x", "options": ["a"], "answer": 5}']) });
+  await send('.quiz anything', OWNER);
+  assert.equal(polls.length, 0);
+  assert.match(texts.at(-1).text, /could not make a quiz/);
+});

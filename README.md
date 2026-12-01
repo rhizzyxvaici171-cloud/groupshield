@@ -21,6 +21,8 @@ A self-hosted WhatsApp bot that protects groups from people who try to crash the
 | **Banned words, muted members** | Deleted (and warned, for words). |
 | **Numbers from other countries** | Removed on join, and their join requests refused. |
 
+It also has an **AI teacher** that answers students' questions in your teaching style, from your own course notes, using free AI services.
+
 On top of protection it does what group bots usually do: tag everyone (openly or hidden), polls, welcome and goodbye messages, open and close the group on a daily schedule, approve join requests, activity rankings, and full member and group management.
 
 The bot never displays messages. It only inspects their structure, so a message that crashes a phone does not crash the bot.
@@ -34,6 +36,24 @@ You need a GitHub account and about ten minutes. Neon's free plan needs no card,
 3. **Link WhatsApp.** In Render open *Environment* and copy `ADMIN_PASSWORD`. Open your `https://….onrender.com` address, sign in, wait about two minutes for the code, and scan it with **WhatsApp → Linked devices**.
 4. **Keep it awake.** Free Render services sleep after 15 minutes without visitors. At [uptimerobot.com](https://uptimerobot.com) add a free HTTP monitor for `https://your-address/healthz` every 5 minutes.
 5. **Protect a group.** Add the bot's number to your group and make it an **admin**. Without admin rights it can only alert you.
+
+## AI teacher (free)
+
+Students ask with `.ask your question`, by tagging the bot, or by replying to one of its answers. It answers in your voice and level, uses your course notes before general knowledge, and follows the conversation. It also learns how you write from your own messages in the group.
+
+Every answer starts with 🤖, and the AI never claims to be you, so students always know they are talking to your assistant.
+
+**Set it up (no card needed):**
+
+1. Get a free key at [console.groq.com](https://console.groq.com) → *API Keys*. That gives roughly 1,000 questions a day.
+2. Optional backup: a free key at [aistudio.google.com](https://aistudio.google.com) → *Get API key*. It is used automatically when Groq's free limit runs out.
+3. In Render open *Environment* and add `AI_API_KEY` (and `AI_FALLBACK_API_KEY` for the backup). Save and redeploy.
+4. On the dashboard, under **AI teacher**, write your name, how you teach, and paste your course notes.
+5. In each class group, send `.ai on` and `.topic JSS2 Mathematics` (or use the dashboard).
+
+**Limits that keep it free:** one question every 15 seconds per student, 25 per student a day, 400 per group a day, and 800 in total a day (`AI_DAILY_LIMIT`). Free plans can change, so check the providers' pages.
+
+**Privacy:** students' questions and your notes are sent to the AI provider to get an answer. Tell your students, and don't put private information in the notes.
 
 ## Run it on your own computer
 
@@ -76,6 +96,7 @@ Send `.menu` in a group for the full list. Reply to a person, tag them or add th
 | Protection | `.status` `.shield` `.antibug` `.antispam` `.antiraid` `.antitag` `.antibot` `.antiword` `.antifake` (each `on`/`off`), `.antilink off/invites/all`, `.addword` `.delword` `.words`, `.allowcc 234,233`, `.set warnlimit 3`, `.scan` |
 | Members | `.kick` `.ban` `.unban` `.warn` `.unwarn` `.warnings` `.mute 30` `.unmute` `.promote` `.demote` `.add` `.del` |
 | Group | `.lock`/`.close` `.unlock`/`.open` `.autoclose 22:00` `.autoopen 06:00` `.tagall` `.hidetag` `.admins` `.groupinfo` `.link` `.resetlink` `.setname` `.setdesc` `.setrules` `.welcome` `.goodbye` `.requests` `.approve` `.reject` `.active` `.inactive` `.poll Q \| A \| B` |
+| AI teacher | `.ask` (everyone) `.ai on/off` `.topic` `.lesson topic` `.quiz topic` `.reveal`, and owner-only `.myname` `.persona` `.note` `.notes` `.clearnotes` `.forgetstyle` |
 | Owner | `.access owner/admins` `.addowner` `.delowner` `.owners` `.trust` `.untrust` `.trusted` `.timezone Africa/Lagos` |
 
 ## Settings
@@ -90,6 +111,9 @@ All optional when running locally. See [.env.example](.env.example).
 | `OWNER_NUMBERS` | Numbers that get alerts and owner commands, e.g. `2348012345678`. The linked number is always an owner. |
 | `DRY_RUN` | `1` = detect and log only. Good for a first day in a busy group. |
 | `BLOCK_ATTACKERS` | `1` = also block critical attackers on the linked account. |
+| `AI_API_KEY`, `AI_PROVIDER` | Free AI for the teacher: `groq` (default), `gemini` or `openrouter`. `AI_MODEL` / `AI_BASE_URL` for anything else that speaks the OpenAI chat format. |
+| `AI_FALLBACK_API_KEY`, `AI_FALLBACK_PROVIDER` | A second provider, used when the first is out of free quota (default `gemini`). |
+| `AI_DAILY_LIMIT` | Most AI answers per day, all groups together (default 800). |
 | `PREFIX`, `BOT_NAME`, `THRESHOLDS` | Command prefix, name, detection limits as JSON. |
 
 ## Know the limits
@@ -100,6 +124,7 @@ All optional when running locally. See [.env.example](.env.example).
 - **Anyone with the dashboard password, or both the database and the secret, controls the linked account.** Treat them like your phone.
 - **A hard crash can lose up to 15 minutes of encryption state** when a database is used, so a few messages may not be readable afterwards. Normal restarts save first.
 - **Bot spotting is evidence-based.** A bot that answers slowly, without quoting, in plain text, may get through.
+- **The AI can be wrong.** It is a study helper, not an authority; your course notes make it much more accurate.
 - **Free plans change.** Check the current terms of Render, Neon and UptimeRobot.
 
 ## How it is built
@@ -113,7 +138,7 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 49 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 66 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
 

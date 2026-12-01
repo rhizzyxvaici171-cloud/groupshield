@@ -10,7 +10,7 @@ const el = (tag, props = {}, ...kids) => {
 const TOGGLES = [
   ['enabled', 'Protection on'], ['antibug', 'Bug messages'], ['antispam', 'Spam and floods'],
   ['antiraid', 'Raids'], ['antitag', 'Status tags'], ['antibot', 'Other bots'],
-  ['antiword', 'Banned words'], ['antifake', 'Foreign numbers'], ['welcome', 'Welcome message'], ['goodbye', 'Goodbye message']
+  ['antiword', 'Banned words'], ['antifake', 'Foreign numbers'], ['ai', 'AI teacher'], ['welcome', 'Welcome message'], ['goodbye', 'Goodbye message']
 ];
 const NUMBERS = [
   ['warnLimit', 'Warnings before removal'], ['floodCount', 'Flood: messages'], ['floodSeconds', 'Flood: seconds'],
@@ -24,6 +24,7 @@ const STATUS = {
 let timer = null;
 let drawnGroups = '';
 let drawnControl = '';
+let drawnAi = '';
 
 async function api(path, body) {
   const res = await fetch(`/api/${path}`, body === undefined ? {} : {
@@ -70,6 +71,38 @@ function controlCard(s) {
     el('p', { className: 'hint wide', textContent: `${fixed}The linked number is always an owner.` }));
 }
 
+async function saveAi(name, value) {
+  try {
+    await api('ai', { name, value });
+    $('notice').textContent = '';
+  } catch (e) {
+    $('notice').textContent = e.message;
+  }
+  drawnAi = '';
+  load();
+}
+
+function aiCard(ai) {
+  if (!ai.ready) {
+    return el('div', { className: 'card' },
+      el('p', { textContent: 'The AI teacher needs a free AI key. In Render open Environment, add AI_API_KEY (a free key from console.groq.com), save, and redeploy. Details are in the README.' }));
+  }
+  const name = el('input', { value: ai.teacher, placeholder: 'Mr. Rhizzy', maxLength: 60 });
+  name.addEventListener('change', () => saveAi('teacher', name.value));
+  const persona = el('textarea', { rows: 4, maxLength: 3000, value: ai.persona, placeholder: 'I teach JSS2 maths. I am patient, I use everyday Nigerian examples, and I always end with a question to check understanding.' });
+  persona.addEventListener('change', () => saveAi('persona', persona.value));
+  const notes = el('textarea', { rows: 10, maxLength: 30000, value: ai.notes, placeholder: 'Paste lesson notes, definitions, worked answers, the scheme of work... The AI prefers these over general knowledge.' });
+  const count = el('span', { className: 'hint', textContent: `${ai.notes.length.toLocaleString()} / 30,000` });
+  notes.addEventListener('input', () => { count.textContent = `${notes.value.length.toLocaleString()} / 30,000`; });
+  notes.addEventListener('change', () => saveAi('notes', notes.value));
+  return el('div', { className: 'card stack' },
+    el('p', { className: 'hint', textContent: `Using ${ai.providers.join(', then ')}. ${ai.today} of ${ai.dailyLimit} free questions used today. Learned from ${ai.styleSamples} of your messages.` }),
+    el('label', {}, 'Your name, as students call you', name),
+    el('label', {}, 'How you teach and talk', persona),
+    el('label', {}, el('span', { className: 'row' }, 'Course notes', count), notes),
+    el('p', { className: 'hint', textContent: 'Switch it on per group below. Students ask with .ask, by tagging the bot, or by replying to its answer.' }));
+}
+
 async function save(id, name, value) {
   try {
     await api('group', { id, name, value });
@@ -106,6 +139,9 @@ function groupCard(g, bounds) {
     input.addEventListener('change', () => save(g.id, name, input.value));
     fields.append(el('label', {}, label, input));
   }
+  const topic = el('input', { value: s.aiTopic, placeholder: 'e.g. JSS2 Mathematics', maxLength: 200 });
+  topic.addEventListener('change', () => save(g.id, 'aiTopic', topic.value));
+  fields.append(el('label', {}, 'AI teacher: subject', topic));
   const codes = el('input', { value: s.allowedCodes, placeholder: '234, 233', inputMode: 'numeric' });
   codes.addEventListener('change', () => save(g.id, 'allowedCodes', codes.value));
   fields.append(el('label', {}, 'Allowed country codes', codes));
@@ -136,6 +172,13 @@ function render(s) {
     ['Bugs caught', s.stats.bugs], ['Messages deleted', s.stats.deleted], ['Warnings', s.stats.warned],
     ['Bot replies', s.stats.bots], ['Removed', s.stats.kicked], ['Lockdowns', s.stats.raids]
   ].map(([k, v]) => el('div', { className: 'tile' }, el('strong', { textContent: v || 0 }), el('span', { textContent: k }))));
+
+  const aiSig = JSON.stringify(s.ai && [s.ai.ready, s.ai.teacher, s.ai.persona, s.ai.notes.length, s.ai.providers]);
+  if (s.ai && aiSig !== drawnAi) {
+    drawnAi = aiSig;
+    $('ai').replaceChildren(aiCard(s.ai));
+  }
+  if (s.ai && s.ai.ready) $('ai').querySelector('p.hint').textContent = `Using ${s.ai.providers.join(', then ')}. ${s.ai.today} of ${s.ai.dailyLimit} free questions used today. Learned from ${s.ai.styleSamples} of your messages.`;
 
   const control = JSON.stringify([s.access, s.owners, s.timezone]);
   if (s.access && control !== drawnControl) {

@@ -10,6 +10,7 @@ const { Store } = require('./store');
 const { Guard, ActionQueue, withTimeout } = require('./guard');
 const commands = require('./commands');
 const { createWeb } = require('./web');
+const { Teacher, loadAiConfig } = require('./ai');
 const ids = require('./ids');
 
 loadDotEnv();
@@ -85,7 +86,7 @@ async function connect() {
     getMessage: async () => undefined
   });
   app.sock = sock;
-  const guard = new Guard({ sock, config, store: app.store, logger, commands, queue: new ActionQueue(logger) });
+  const guard = new Guard({ sock, config, store: app.store, logger, commands, queue: new ActionQueue(logger), teacher: app.teacher });
 
   sock.ev.on('creds.update', (update) => {
     Object.assign(auth.state.creds, update);
@@ -188,6 +189,8 @@ async function main() {
   if (stopping) return;
   await storage.init();
   app.store = new Store(storage);
+  app.teacher = new Teacher({ config, store: app.store, logger, aiConfig: loadAiConfig() });
+  if (app.teacher.ready) logger.info({ ai: app.teacher.status().providers }, 'AI teacher ready');
   process.on('unhandledRejection', (e) => logger.error({ error: String(e?.message || e) }, 'unhandled rejection'));
   setInterval(() => {
     app.guard?.releaseExpiredLocks().catch((e) => logger.error({ error: e.message }, 'unlock failed'));

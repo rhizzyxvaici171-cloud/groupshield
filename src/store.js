@@ -14,6 +14,8 @@ const GROUP_DEFAULTS = {
   antifake: false,
   welcome: false,
   goodbye: false,
+  ai: false,
+  aiTopic: '',
   rules: '',
   words: [],
   allowedCodes: '',
@@ -60,6 +62,7 @@ function cleanCodes(value) {
 function cleanSetting(name, value) {
   if (name === 'antilink') return ['off', 'invites', 'all'].includes(value) ? value : undefined;
   if (name === 'rules') return typeof value === 'string' ? value.slice(0, 2000) : undefined;
+  if (name === 'aiTopic') return typeof value === 'string' ? value.trim().slice(0, 200) : undefined;
   if (name === 'words') return cleanWords(value);
   if (name === 'allowedCodes') return cleanCodes(value);
   if (name === 'autoClose' || name === 'autoOpen') return value === '' || TIME.test(value) ? value : undefined;
@@ -138,6 +141,17 @@ class Store {
     const v = cleanGlobal(name, value);
     if (v === undefined) return false;
     this.state[name] = v;
+    this.save(true);
+    return true;
+  }
+
+  /** the AI teacher's persona, course notes and the teacher's name */
+  setAi(name, value) {
+    const max = { persona: 3000, notes: 30000, teacher: 60 }[name];
+    if (!max || typeof value !== 'string') return false;
+    this.state.ai ||= {};
+    this.state.ai[name] = value.trim().slice(0, max);
+    if (name === 'notes' && !value.trim()) this.state.ai.notes = '';
     this.save(true);
     return true;
   }

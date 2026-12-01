@@ -21,6 +21,7 @@ const SWITCHES = {
   antibot: ['antibot', 'other bots and people calling them'],
   antiword: ['antiword', 'banned words'],
   antifake: ['antifake', 'numbers from other countries'],
+  ai: ['ai', 'AI teacher answers questions'],
   welcome: ['welcome', 'welcome message'],
   goodbye: ['goodbye', 'goodbye message']
 };
@@ -296,6 +297,83 @@ def('poll', 'admin', 'Group', 'Question | option | option', async (x) => {
   if (!q || opts.length < 2 || opts.length > 12) return x.reply(`Use ${x.p}poll Question | Option 1 | Option 2 (2 to 12 options)`);
   await x.guard.sendContent(x.chat, { poll: { name: q.slice(0, 250), values: opts.map((o) => o.slice(0, 100)), selectableCount: 1 } });
 });
+
+// ------------------------------------------------------------------ AI teacher
+
+const AI_OFF = 'The AI teacher is not set up yet. The owner adds a free AI key in the hosting settings (see the README).';
+
+def('ask', 'public', 'AI teacher', 'question - ask the AI teacher (or tag me)', async (x) => {
+  const t = x.guard.teacher;
+  if (!t || !t.ready) return x.owner ? x.reply(AI_OFF) : null;
+  if (!x.s.ai) return x.owner ? x.reply(`The AI teacher is off here. Turn it on with ${x.p}ai on`) : null;
+  if (!x.rest) return x.reply(`Ask like this: ${x.p}ask What is photosynthesis?`);
+  const q = policy.contextInfo(x.msg.message).quotedMessage;
+  return x.guard.askAi({ ...x, question: x.rest, quoted: q ? policy.visibleText(q) : '' });
+});
+def('topic', 'admin', 'AI teacher', 'subject - what this group studies', async (x) => {
+  x.store.set(x.chat, 'aiTopic', x.rest);
+  return x.reply(x.rest ? `📚 This group studies: ${x.rest}` : '📚 Topic cleared.');
+});
+def('lesson', 'admin', 'AI teacher', 'topic - post a short lesson', async (x) => {
+  const t = x.guard.teacher;
+  if (!t || !t.ready) return x.reply(AI_OFF);
+  if (!x.rest) return x.reply(`Use ${x.p}lesson fractions`);
+  try {
+    return x.guard.send(x.chat, `📘 ${await t.lesson(x.chat, x.rest)}`);
+  } catch (e) {
+    return x.reply('🤖 The AI could not write that lesson right now. Try again in a minute.');
+  }
+});
+def('quiz', 'admin', 'AI teacher', 'topic - post a quiz question as a poll', async (x) => {
+  const t = x.guard.teacher;
+  if (!t || !t.ready) return x.reply(AI_OFF);
+  if (!x.rest) return x.reply(`Use ${x.p}quiz fractions`);
+  let q;
+  try {
+    q = await t.quiz(x.chat, x.rest);
+  } catch (e) {
+    return x.reply('🤖 The AI could not make a quiz right now. Try again in a minute.');
+  }
+  x.guard.quizzes.set(x.chat, q);
+  await x.guard.sendContent(x.chat, { poll: { name: `🧠 ${q.question}`, values: q.options, selectableCount: 1 } });
+  return x.reply(`Answer revealed with ${x.p}reveal`);
+});
+def('reveal', 'admin', 'AI teacher', 'show the answer to the last quiz', async (x) => {
+  const q = x.guard.quizzes.get(x.chat);
+  if (!q) return x.reply(`No quiz yet. Start one with ${x.p}quiz topic`);
+  return x.guard.send(x.chat, `✅ *Answer:* ${q.options[q.answer]}${q.why ? `\n${q.why}` : ''}`);
+});
+def('persona', 'owner', 'AI teacher', 'text - how you teach and talk', async (x) => {
+  if (!x.rest) return x.reply(`Describe how you teach, for example:\n${x.p}persona I teach JSS2 maths. I am patient, use Nigerian everyday examples, and always ask a check question.\n\nNow: ${x.store.state.ai && x.store.state.ai.persona ? x.store.state.ai.persona : '(not set)'}`);
+  x.store.setAi('persona', x.rest);
+  return x.reply('✅ Saved. The AI teacher will teach like this.');
+}, { group: false });
+def('myname', 'owner', 'AI teacher', 'name - what students call you', async (x) => {
+  if (!x.rest) return x.reply(`Use ${x.p}myname Mr. Rhizzy`);
+  x.store.setAi('teacher', x.rest);
+  return x.reply(`✅ The AI will introduce itself as ${x.rest}'s assistant.`);
+}, { group: false });
+def('note', 'owner', 'AI teacher', 'text - add to the course notes', async (x) => {
+  if (!x.rest) return x.reply(`Use ${x.p}note followed by lesson notes, facts or answers you want the AI to use.`);
+  const now = (x.store.state.ai && x.store.state.ai.notes) || '';
+  const next = `${now}\n${x.rest}`.trim();
+  if (next.length > 30000) return x.reply('The notes are full (30,000 characters). Remove some on the dashboard.');
+  x.store.setAi('notes', next);
+  return x.reply(`✅ Added. Notes: ${next.length.toLocaleString()} of 30,000 characters.`);
+}, { group: false });
+def('notes', 'owner', 'AI teacher', 'see how much is in the notes', async (x) => {
+  const n = (x.store.state.ai && x.store.state.ai.notes) || '';
+  return x.reply(n ? `📒 Notes: ${n.length.toLocaleString()} of 30,000 characters.\nStarts with: ${n.slice(0, 300)}${n.length > 300 ? '…' : ''}\n\nEdit them on the dashboard, or ${x.p}clearnotes` : `No notes yet. Add some with ${x.p}note`);
+}, { group: false });
+def('clearnotes', 'owner', 'AI teacher', 'delete all course notes', async (x) => {
+  x.store.setAi('notes', '');
+  return x.reply('🗑️ Notes cleared.');
+}, { group: false });
+def('forgetstyle', 'owner', 'AI teacher', 'forget the writing samples it learned from you', async (x) => {
+  if (x.store.state.ai) x.store.state.ai.style = [];
+  x.store.save(true);
+  return x.reply('✅ Forgotten. It will learn your style again from your next messages.');
+}, { group: false });
 
 // ------------------------------------------------------------------ owner
 

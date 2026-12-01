@@ -59,3 +59,6 @@ th { color: var(--dim); font-weight: 600; }
 .wide { grid-column: 1 / -1; margin: 0; }
 .gap { margin-top: .75rem; }
 #control .fields { margin-bottom: 0; }
+.stack { display: grid; gap: .9rem; }
+.stack p { margin: 0; }
+label .row { align-items: baseline; }

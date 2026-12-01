@@ -17,3 +17,11 @@ services:
         generateValue: true
       - key: SESSION_SECRET
         generateValue: true
+      - key: AI_PROVIDER
+        value: groq
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_FALLBACK_PROVIDER
+        value: gemini
+      - key: AI_FALLBACK_API_KEY
+        sync: false

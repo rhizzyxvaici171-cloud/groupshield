@@ -63,7 +63,10 @@ function localClock(timeZone, now = new Date()) {
 const toMinutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 
 class Guard {
-  constructor({ sock, config, store, logger, commands, queue }) {
+  constructor({ sock, config, store, logger, commands, queue, teacher }) {
+    this.teacher = teacher || null;
+    this.aiAnswers = new Set(); // ids of the AI's own answers, for follow-up replies
+    this.quizzes = new Map(); // group -> last quiz, for .reveal
     this.sock = sock;
     this.config = config;
     this.store = store;
@@ -112,14 +115,15 @@ class Guard {
 
   async send(jid, text, extra = {}) {
     if (this.config.dryRun && extra.moderation) return true;
-    const { moderation, quoted, ...rest } = extra;
-    return this.sendContent(jid, { text, ...rest }, quoted);
+    const { moderation, quoted, onSent, ...rest } = extra;
+    return this.sendContent(jid, { text, ...rest }, quoted, onSent);
   }
 
-  async sendContent(jid, content, quoted) {
+  async sendContent(jid, content, quoted, onSent) {
     return this.queue.run('send', async () => {
       const m = await this.sock.sendMessage(jid, content, quoted ? { quoted } : {});
       if (m && m.key && m.key.id) {
+        if (onSent) onSent(m.key.id);
         this.sentIds.add(m.key.id);
         if (this.sentIds.size > 500) this.sentIds.delete(this.sentIds.values().next().value);
       }
@@ -301,6 +305,7 @@ class Guard {
     const c = { msg, chat, group, sender, s, meta, senderAdmin, owner, fresh, text };
 
     if (group && fresh && !fromMe) this.store.count(chat, this.member(meta, sender).jid);
+    const aiOn = group && fresh && !edit && s.ai && this.teacher && this.teacher.ready;
 
     // Moderation comes first and covers commands too, so starting a payload
     // with the command prefix does not get it past the scanner.
@@ -336,8 +341,51 @@ class Guard {
     }
 
     // Commands for some other bot: remember them, so the reply can be caught.
-    if (group && s.enabled && s.antibot && !trusted && looksLikeCommand(text)) this.bots.noteCommand(chat, msg, sender);
+    if (group && s.enabled && s.antibot && !trusted && looksLikeCommand(text)) {
+      this.bots.noteCommand(chat, msg, sender);
+      return null;
+    }
+
+    if (aiOn) {
+      const asked = this.aiQuestion(msg, text);
+      if (asked) return this.askAi({ ...c, question: asked.question, quoted: asked.quoted });
+      this.teacher.noteLine(chat, owner ? 'Teacher' : 'Student', policy.visibleText(msg.message));
+      if (owner) this.teacher.learnStyle(text);
+    }
     return null;
+  }
+
+  /** a question for the AI: the bot is tagged, or someone replies to an AI answer */
+  aiQuestion(msg, text) {
+    const ctx = policy.contextInfo(msg.message);
+    const self = ids.selfIds(this.sock);
+    const tagged = Array.isArray(ctx.mentionedJid) && ids.overlaps(ids.uniq(ctx.mentionedJid), self);
+    const followUp = ctx.stanzaId && this.aiAnswers.has(ctx.stanzaId);
+    if (!tagged && !followUp) return null;
+    const question = text.replace(/@\S+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (question.length < 2) return null;
+    const q = ctx.quotedMessage;
+    const quoted = q ? policy.visibleText({ ...q }) : '';
+    return { question, quoted };
+  }
+
+  /** ask the AI teacher and post the answer as a reply */
+  async askAi(c) {
+    const { msg, chat, sender, meta } = c;
+    const t = this.member(meta, sender);
+    const res = await this.teacher.answer({ group: chat, student: t.jid, studentName: msg.pushName, question: c.question, quoted: c.quoted });
+    if (res.failed) this.logger.warn({ error: res.failed }, 'AI could not answer');
+    if (!res.text) return { ai: 'not set up' };
+    this.teacher.noteLine(chat, 'Student', c.question);
+    if (!res.limited) this.teacher.noteLine(chat, 'Assistant', res.text);
+    await this.send(chat, `🤖 ${res.text}`, {
+      quoted: msg,
+      onSent: (id) => {
+        this.aiAnswers.add(id);
+        if (this.aiAnswers.size > 500) this.aiAnswers.delete(this.aiAnswers.values().next().value);
+      }
+    });
+    return { ai: res.limited ? 'limited' : 'answered' };
   }
 
   async moderate(c) {

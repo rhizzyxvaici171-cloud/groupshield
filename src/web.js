@@ -62,7 +62,7 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, logger }) {
       const chunks = [];
       req.on('data', (c) => {
         size += c.length;
-        if (size > 16384) {
+        if (size > 131072) {
           reject(new Error('Too large'));
           req.destroy();
         } else chunks.push(c);
@@ -92,6 +92,7 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, logger }) {
       me: app.me,
       error: app.lastError,
       qr: app.qr ? await QRCode.toDataURL(app.qr, { margin: 1, width: 280 }) : null,
+      ai: app.teacher ? { ...app.teacher.status(), persona: (app.store.state.ai || {}).persona || '', notes: (app.store.state.ai || {}).notes || '', teacher: (app.store.state.ai || {}).teacher || '', styleSamples: ((app.store.state.ai || {}).style || []).length } : null,
       access: app.store.state.access,
       owners: app.store.state.owners,
       envOwners: config.owners,
@@ -142,6 +143,10 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, logger }) {
       } catch (e) {
         return send(res, 400, { error: e.message });
       }
+    }
+    if (url === '/api/ai' && app.store) {
+      if (!app.store.setAi(String(body.name), body.value)) return send(res, 400, { error: 'That value is not allowed.' });
+      return send(res, 200, { ok: true });
     }
     if (url === '/api/global' && app.store) {
       if (!GLOBALS.includes(body.name) || !app.store.setGlobal(body.name, body.value)) return send(res, 400, { error: 'That value is not allowed.' });
