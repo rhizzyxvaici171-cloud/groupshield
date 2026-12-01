@@ -79,3 +79,22 @@ test('AI keys: saved through the dashboard, never sent back in full', async (t) 
   assert.deepEqual(await (await post('/api/aitest', { slot: 'primary' }, cookie)).json(), { ok: true, message: 'Works: groq answered (openai/gpt-oss-120b).' });
   assert.equal((await post('/api/aikey', { slot: 'primary', provider: 'groq', key: 'bad key' }, cookie)).status, 400);
 });
+
+test('unlinking WhatsApp needs sign-in and an explicit confirmation', async (t) => {
+  let unlinked = 0;
+  const mem = new Map();
+  const store = new Store({ get: (k) => mem.get(k) ?? null, set: (k, v) => mem.set(k, v) });
+  const app = { status: 'connected', qr: null, me: '2348000000000', lastError: '', store, groups: [] };
+  const server = createWeb({ app, config: { botName: 'GS', prefix: '.', adminPassword: 'pw', sessionSecret: 's', dryRun: false, owners: [] }, requestPairingCode: async () => '', refreshGroups: async () => {}, unlinkWhatsApp: async () => { unlinked++; return { remote: true }; }, logger: { warn() {} } });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (p, body, cookie) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) });
+  assert.equal((await post('/api/unlink', { confirm: 'unlink' })).status, 401);
+  const cookie = (await post('/api/login', { password: 'pw' })).headers.get('set-cookie').split(';')[0];
+  assert.equal((await post('/api/unlink', {}, cookie)).status, 400);
+  assert.equal((await post('/api/unlink', { confirm: true }, cookie)).status, 400);
+  assert.equal(unlinked, 0);
+  assert.deepEqual(await (await post('/api/unlink', { confirm: 'unlink' }, cookie)).json(), { remote: true });
+  assert.equal(unlinked, 1);
+});

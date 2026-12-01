@@ -27,7 +27,7 @@ const HEADERS = {
 };
 const SESSION_MS = 12 * 3600 * 1000;
 
-function createWeb({ app, config, requestPairingCode, refreshGroups, logger }) {
+function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhatsApp, logger }) {
   // Changing the password signs everyone out.
   const key = crypto.createHash('sha256').update(`cookie|${config.sessionSecret}|${config.adminPassword}`).digest();
   const sign = (s) => crypto.createHmac('sha256', key).update(s).digest('base64url');
@@ -135,6 +135,15 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, logger }) {
     if (url === '/api/refresh') {
       await refreshGroups();
       return send(res, 200, { ok: true });
+    }
+    if (url === '/api/unlink') {
+      // Asked for explicitly, so a stray request cannot sign the bot out.
+      if (body.confirm !== 'unlink' || !unlinkWhatsApp) return send(res, 400, { error: 'Not confirmed.' });
+      try {
+        return send(res, 200, await unlinkWhatsApp());
+      } catch (e) {
+        return send(res, 400, { error: e.message });
+      }
     }
     if (url === '/api/pair') {
       if (Date.now() - lastPair < 30000) return send(res, 429, { error: 'Wait 30 seconds before asking for another code.' });

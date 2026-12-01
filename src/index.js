@@ -153,6 +153,42 @@ async function requestPairingCode(phone) {
   return withTimeout(app.sock.requestPairingCode(n), 20000);
 }
 
+/**
+ * Sign the bot out of WhatsApp: the device leaves the phone's Linked devices,
+ * the saved login is deleted, and a fresh QR code appears for linking again.
+ */
+async function unlinkWhatsApp() {
+  if (!storage || stopping) throw new Error('The bot is still starting. Try again in a moment.');
+  const old = app.sock;
+  app.sock = null; // events from the old connection are ignored from now on
+  app.guard = null;
+  app.qr = null;
+  app.status = 'connecting';
+  let remote = false;
+  if (old) {
+    try {
+      await withTimeout(old.logout('Unlinked from the dashboard'), 15000);
+      remote = true;
+    } catch (e) {
+      logger.warn({ error: e.message }, 'WhatsApp logout did not confirm; removing the login here anyway');
+      try {
+        old.end(undefined);
+      } catch {
+        /* already closed */
+      }
+    }
+  }
+  storage.readOnly = false;
+  await clearAuth(storage);
+  app.me = null;
+  app.groups = [];
+  app.lastError = remote ? '' : 'Unlinked here. If the device is still listed on your phone, remove it under Linked devices.';
+  retries = 0;
+  logger.info({ remote }, 'WhatsApp unlinked from the dashboard');
+  reconnectSoon(1500);
+  return { remote };
+}
+
 async function shutdown(signal) {
   if (stopping) return;
   stopping = true;
@@ -178,7 +214,7 @@ async function main() {
   storage = createStorage(config, logger);
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
-  const web = createWeb({ app, config, requestPairingCode, refreshGroups, logger });
+  const web = createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhatsApp, logger });
   web.listen(config.port, config.host, () => logger.info(`dashboard on http://${config.host}:${config.port}`));
 
   baileys = await import('@whiskeysockets/baileys');

@@ -55,6 +55,10 @@ Every answer starts with 🤖, and the AI never claims to be you, so students al
 
 **Privacy:** students' questions and your notes are sent to the AI provider to get an answer. Tell your students, and don't put private information in the notes.
 
+## Unlinking WhatsApp
+
+**Unlink WhatsApp** at the top of the dashboard (click it twice) signs the bot out: the device disappears from your phone's *Linked devices*, the saved login is deleted, and a new QR code appears so you can link the same or a different number.
+
 ## Run it on your own computer
 
 Needs [Node.js](https://nodejs.org) 22 or newer.
@@ -138,7 +142,7 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 70 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 73 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
 

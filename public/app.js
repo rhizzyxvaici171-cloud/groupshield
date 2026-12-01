@@ -214,6 +214,8 @@ function render(s) {
   $('status').dataset.state = s.status;
   if (s.error) $('notice').textContent = s.error;
   $('link').hidden = s.status !== 'scan';
+  $('me').textContent = s.me ? `+${s.me}` : '';
+  $('unlink').hidden = !['connected', 'connecting', 'replaced', 'banned'].includes(s.status) || !s.me;
   $('qr').hidden = !s.qr;
   if (s.qr) $('qr').src = s.qr;
 
@@ -286,6 +288,36 @@ $('pair-form').addEventListener('submit', async (e) => {
   } catch (err) {
     $('pair-code').textContent = err.message;
   }
+});
+// Two clicks: the first arms the button, the second (within 5 seconds) unlinks.
+let unlinkArmed = null;
+$('unlink').addEventListener('click', async () => {
+  const btn = $('unlink');
+  if (!unlinkArmed) {
+    btn.textContent = 'Click again to unlink';
+    btn.classList.add('armed');
+    unlinkArmed = setTimeout(() => {
+      unlinkArmed = null;
+      btn.textContent = 'Unlink WhatsApp';
+      btn.classList.remove('armed');
+    }, 5000);
+    return;
+  }
+  clearTimeout(unlinkArmed);
+  unlinkArmed = null;
+  btn.disabled = true;
+  btn.textContent = 'Unlinking…';
+  try {
+    const r = await api('unlink', { confirm: 'unlink' });
+    $('notice').textContent = r.remote ? 'WhatsApp unlinked. A new QR code will appear for linking again.' : 'Unlinked here. If the device is still on your phone, remove it under Linked devices.';
+  } catch (e) {
+    $('notice').textContent = e.message;
+  }
+  btn.disabled = false;
+  btn.textContent = 'Unlink WhatsApp';
+  btn.classList.remove('armed');
+  drawnGroups = '';
+  load();
 });
 $('logout').addEventListener('click', () => api('logout', {}).catch(() => {}).then(showLogin));
 $('refresh').addEventListener('click', () => api('refresh', {}).catch(() => {}).then(load));

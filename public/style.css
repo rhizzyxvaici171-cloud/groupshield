@@ -15,7 +15,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 syste
 h1 { font-size: 1.25rem; margin: 0; }
 h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
 header { display: flex; align-items: center; gap: .75rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--line); background: var(--card); }
-header button { margin-left: auto; }
+header .me { margin-left: auto; color: var(--dim); font-size: .9rem; font-variant-numeric: tabular-nums; }
 #dash main { max-width: 60rem; margin: 0 auto; padding: 1.25rem; display: grid; gap: 1.75rem; }
 #dash main > * { min-width: 0; }
 .login { max-width: 22rem; margin: 18vh auto 0; padding: 0 1.25rem; }
@@ -66,3 +66,5 @@ label .row { align-items: baseline; }
 .keyrow + .keyrow { border-top: 1px solid var(--line); padding-top: .9rem; }
 .keyfields { display: grid; grid-template-columns: 10rem 1fr auto auto auto; gap: .5rem; align-items: center; }
 @media (max-width: 40rem) { .keyfields { grid-template-columns: 1fr 1fr; } .keyfields input { grid-column: 1 / -1; } }
+.danger { color: var(--bad) !important; }
+.danger.armed { background: var(--bad); color: var(--card) !important; border-color: var(--bad); }
