@@ -15,10 +15,11 @@ function clean(s) {
   return String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '');
 }
 
+// First model is the default; the others are tried when it is overloaded or retired.
 const PROVIDERS = {
-  groq: { base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b' },
-  gemini: { base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-4-hydrogen' },
-  openrouter: { base: 'https://openrouter.ai/api/v1', model: 'openai/gpt-oss-120b:free' }
+  groq: { base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', backups: ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b'] },
+  gemini: { base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.5-flash-lite', backups: ['gemini-flash-latest', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'] },
+  openrouter: { base: 'https://openrouter.ai/api/v1', model: 'openai/gpt-oss-120b:free', backups: ['openai/gpt-oss-20b:free'] }
 };
 
 const LIMITS = {
@@ -41,6 +42,7 @@ function providerConfig(env, prefix) {
     name: PROVIDERS[name] ? name : env[`${prefix}BASE_URL`] ? 'custom' : 'groq',
     base: (env[`${prefix}BASE_URL`] || preset.base).replace(/\/+$/, ''),
     model: env[`${prefix}MODEL`] || preset.model,
+    backups: env[`${prefix}MODEL`] ? [] : preset.backups || [],
     key
   };
 }
@@ -63,9 +65,10 @@ function describeKey(p) {
 }
 
 class AiError extends Error {
-  constructor(message, retryable) {
+  constructor(message, retryable, status = 0) {
     super(message);
     this.retryable = retryable;
+    this.status = status;
   }
 }
 
@@ -90,11 +93,29 @@ async function complete(provider, messages, { maxTokens = 900, fetchImpl = fetch
   if (!res.ok) {
     const msg = printable(String((body.error && body.error.message) || res.statusText || '')).slice(0, 200);
     // 429 = out of free quota for now; 5xx = provider trouble. Both: try the next one.
-    throw new AiError(`${provider.name} ${res.status}: ${msg}`, res.status === 429 || res.status >= 500 || res.status === 408);
+    throw new AiError(`${provider.name} ${res.status}: ${msg}`, res.status === 429 || res.status >= 500 || res.status === 408, res.status);
   }
   const text = body.choices && body.choices[0] && body.choices[0].message && body.choices[0].message.content;
   if (typeof text !== 'string' || !text.trim()) throw new AiError(`${provider.name}: empty answer`, true);
   return text;
+}
+
+/**
+ * One provider: its main model, then its backup models when a model is
+ * overloaded (5xx), timing out, or no longer exists (404). Quota (429) and
+ * key problems (401/403) are the provider's, so they go up to the caller.
+ */
+async function completeAny(provider, messages, opts = {}) {
+  let last;
+  for (const model of [provider.model, ...(provider.backups || [])]) {
+    try {
+      return { text: await complete({ ...provider, model }, messages, opts), model };
+    } catch (e) {
+      last = e;
+      if (!(e.status === 404 || e.status >= 500 || e.status === 408 || e.status === 0)) throw e;
+    }
+  }
+  throw last;
 }
 
 /** WhatsApp has no markdown headings or tables; keep its own *bold* and _italic_ */
@@ -157,11 +178,11 @@ class Teacher {
     const p = this.ai.providers[index];
     if (!p) return { ok: false, message: 'No key saved here.' };
     try {
-      await complete(p, [{ role: 'user', content: 'Reply with the single word: OK' }], { maxTokens: 300, fetchImpl: this.fetchImpl, timeoutMs: 30000 });
-      return { ok: true, message: `Works: ${p.name} answered.` };
+      const r = await completeAny(p, [{ role: 'user', content: 'Reply with the single word: OK' }], { maxTokens: 300, fetchImpl: this.fetchImpl, timeoutMs: 30000 });
+      return { ok: true, message: `Works: ${p.name} answered (${r.model}).` };
     } catch (e) {
       const m = e.message;
-      const hint = / 401| 403/.test(m) ? 'The key was refused. Copy it again, whole.' : / 429/.test(m) ? 'The key works but its free limit is used up for now.' : m;
+      const hint = / 401| 403/.test(m) ? 'The key was refused. Copy it again, whole.' : / 429/.test(m) ? 'The key works but its free limit is used up for now.' : / 50\d/.test(m) ? `${p.name} is overloaded on every model right now. Try again in a few minutes. (${m})` : m;
       return { ok: false, message: hint };
     }
   }
@@ -239,7 +260,7 @@ class Teacher {
     let last;
     for (const p of this.ai.providers) {
       try {
-        return await complete(p, messages, { maxTokens, fetchImpl: this.fetchImpl });
+        return (await completeAny(p, messages, { maxTokens, fetchImpl: this.fetchImpl })).text;
       } catch (e) {
         last = e;
         this.logger.warn({ provider: p.name, error: e.message }, 'AI request failed');
@@ -315,4 +336,4 @@ class Teacher {
   }
 }
 
-module.exports = { clean, describeKey, Teacher, loadAiConfig, complete, forWhatsApp, systemPrompt, PROVIDERS, LIMITS, AiError };
+module.exports = { clean, describeKey, Teacher, loadAiConfig, complete, completeAny, forWhatsApp, systemPrompt, PROVIDERS, LIMITS, AiError };

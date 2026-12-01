@@ -76,6 +76,6 @@ test('AI keys: saved through the dashboard, never sent back in full', async (t) 
   assert.match(raw, /"hint":"…9999"/);
   assert.ok(!mem.get('app:state') || !mem.get('app:state').includes('gsk_'), 'kept apart from the general state');
   assert.ok(teacher.ready, 'works without a restart');
-  assert.deepEqual(await (await post('/api/aitest', { slot: 'primary' }, cookie)).json(), { ok: true, message: 'Works: groq answered.' });
+  assert.deepEqual(await (await post('/api/aitest', { slot: 'primary' }, cookie)).json(), { ok: true, message: 'Works: groq answered (openai/gpt-oss-120b).' });
   assert.equal((await post('/api/aikey', { slot: 'primary', provider: 'groq', key: 'bad key' }, cookie)).status, 400);
 });

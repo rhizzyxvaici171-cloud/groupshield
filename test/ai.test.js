@@ -215,7 +215,7 @@ test('keys pasted on the dashboard win over hosting settings, and take effect at
   assert.equal(t.keys().primary.hint, '…3456');
   assert.equal(store.setAiKey('primary', 'gemini', '  gemini-key-abcdef  '), true);
   t.refresh();
-  assert.deepEqual(t.keys().primary, { provider: 'gemini', model: 'gemini-4-hydrogen', source: 'dashboard', hint: '…cdef' });
+  assert.deepEqual(t.keys().primary, { provider: 'gemini', model: 'gemini-3.5-flash-lite', source: 'dashboard', hint: '…cdef' });
   await t.answer({ group: G, student: STUDENT, question: 'hi?' });
   assert.equal(ai.calls[0].auth, 'Bearer gemini-key-abcdef');
   assert.match(ai.calls[0].url, /generativelanguage/);
@@ -236,8 +236,27 @@ test('testing a key reports clearly', async () => {
   const store = newStore();
   store.setAiKey('primary', 'groq', 'gsk_aaaaaaaaaaaa');
   const ok = new Teacher({ config: { botName: 'B' }, store, logger: quiet, env: {}, fetchImpl: fakeAi(['OK']).fetchImpl });
-  assert.deepEqual(await ok.testKey(0), { ok: true, message: 'Works: groq answered.' });
+  assert.deepEqual(await ok.testKey(0), { ok: true, message: 'Works: groq answered (openai/gpt-oss-120b).' });
   const bad = new Teacher({ config: { botName: 'B' }, store, logger: quiet, env: {}, fetchImpl: fakeAi([401]).fetchImpl });
   assert.match((await bad.testKey(0)).message, /refused/);
   assert.match((await bad.testKey(1)).message, /No key saved/);
+});
+
+test('an overloaded or retired model falls through to the provider\'s next model', async () => {
+  const ai = fakeAi([503, 404, 'From a backup model']);
+  const store = newStore();
+  store.setAiKey('primary', 'gemini', 'AIzaSyTestKey000');
+  const t = new Teacher({ config: { botName: 'B', prefix: '.' }, store, logger: quiet, env: {}, fetchImpl: ai.fetchImpl });
+  const r = await t.testKey(0);
+  assert.deepEqual(r, { ok: true, message: 'Works: gemini answered (gemini-3.1-flash-lite).' });
+  assert.deepEqual(ai.calls.map((c) => c.body.model), ['gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-3.1-flash-lite']);
+});
+
+test('a bad key is not retried on other models', async () => {
+  const ai = fakeAi([401]);
+  const store = newStore();
+  store.setAiKey('primary', 'groq', 'gsk_badbadbadbad');
+  const t = new Teacher({ config: { botName: 'B', prefix: '.' }, store, logger: quiet, env: {}, fetchImpl: ai.fetchImpl });
+  assert.match((await t.testKey(0)).message, /refused/);
+  assert.equal(ai.calls.length, 1);
 });
