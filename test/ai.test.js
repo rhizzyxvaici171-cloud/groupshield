@@ -205,3 +205,39 @@ test('a malformed quiz from the AI is reported, not posted', async () => {
   assert.equal(polls.length, 0);
   assert.match(texts.at(-1).text, /could not make a quiz/);
 });
+
+test('keys pasted on the dashboard win over hosting settings, and take effect at once', async () => {
+  const store = newStore();
+  const ai = fakeAi(['ok']);
+  const env = { AI_API_KEY: 'env-key-123456', AI_PROVIDER: 'groq' };
+  const t = new Teacher({ config: { botName: 'B', prefix: '.' }, store, logger: quiet, env, fetchImpl: ai.fetchImpl });
+  assert.equal(t.keys().primary.source, 'environment');
+  assert.equal(t.keys().primary.hint, '…3456');
+  assert.equal(store.setAiKey('primary', 'gemini', '  gemini-key-abcdef  '), true);
+  t.refresh();
+  assert.deepEqual(t.keys().primary, { provider: 'gemini', model: 'gemini-4-hydrogen', source: 'dashboard', hint: '…cdef' });
+  await t.answer({ group: G, student: STUDENT, question: 'hi?' });
+  assert.equal(ai.calls[0].auth, 'Bearer gemini-key-abcdef');
+  assert.match(ai.calls[0].url, /generativelanguage/);
+  store.setAiKey('primary', 'gemini', '');
+  t.refresh();
+  assert.equal(t.keys().primary.source, 'environment', 'removing it falls back to the hosting setting');
+});
+
+test('bad keys and providers are refused', () => {
+  const store = newStore();
+  assert.equal(store.setAiKey('primary', 'groq', 'short'), false);
+  assert.equal(store.setAiKey('primary', 'groq', 'has a space in it 123'), false);
+  assert.equal(store.setAiKey('primary', 'evil', 'abcdefghijklmn'), false);
+  assert.equal(store.setAiKey('third', 'groq', 'abcdefghijklmn'), false);
+});
+
+test('testing a key reports clearly', async () => {
+  const store = newStore();
+  store.setAiKey('primary', 'groq', 'gsk_aaaaaaaaaaaa');
+  const ok = new Teacher({ config: { botName: 'B' }, store, logger: quiet, env: {}, fetchImpl: fakeAi(['OK']).fetchImpl });
+  assert.deepEqual(await ok.testKey(0), { ok: true, message: 'Works: groq answered.' });
+  const bad = new Teacher({ config: { botName: 'B' }, store, logger: quiet, env: {}, fetchImpl: fakeAi([401]).fetchImpl });
+  assert.match((await bad.testKey(0)).message, /refused/);
+  assert.match((await bad.testKey(1)).message, /No key saved/);
+});

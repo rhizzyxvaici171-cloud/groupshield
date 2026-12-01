@@ -45,9 +45,21 @@ function providerConfig(env, prefix) {
   };
 }
 
-function loadAiConfig(env = process.env) {
-  const providers = [providerConfig(env, 'AI_'), providerConfig(env, 'AI_FALLBACK_')].filter(Boolean);
+/** keys pasted on the dashboard win; hosting settings (environment) fill the gaps */
+function loadAiConfig(env = process.env, saved = {}) {
+  const slot = (name, prefix) => {
+    const s = saved[name];
+    if (s && s.key && PROVIDERS[s.provider]) return { ...providerConfig({ PROVIDER: s.provider, API_KEY: s.key }, ''), source: 'dashboard' };
+    const p = providerConfig(env, prefix);
+    return p && { ...p, source: 'environment' };
+  };
+  const providers = [slot('primary', 'AI_'), slot('fallback', 'AI_FALLBACK_')].filter(Boolean);
   return { providers, dailyLimit: Math.max(1, Number(env.AI_DAILY_LIMIT) || 800) };
+}
+
+/** what the dashboard may show about a key: never the key itself */
+function describeKey(p) {
+  return p ? { provider: p.name, model: p.model, source: p.source, hint: `…${p.key.slice(-4)}` } : null;
 }
 
 class AiError extends Error {
@@ -116,15 +128,42 @@ function systemPrompt({ botName, teacher, persona, notes, style, topic }) {
 }
 
 class Teacher {
-  constructor({ config, store, logger, aiConfig, fetchImpl }) {
+  constructor({ config, store, logger, aiConfig, fetchImpl, env }) {
     this.config = config;
     this.store = store;
     this.logger = logger;
-    this.ai = aiConfig || loadAiConfig();
+    this.env = env || process.env;
+    this.fixed = !!aiConfig;
+    this.ai = aiConfig || loadAiConfig(this.env, store.aiKeys ? store.aiKeys() : {});
     this.fetchImpl = fetchImpl || fetch;
     this.lastAsk = new Map();
     this.history = new Map(); // group -> recent lines, for context
     this.chain = Promise.resolve(); // one question at a time keeps within free rate limits
+  }
+
+  /** pick up keys pasted on the dashboard */
+  refresh() {
+    if (!this.fixed) this.ai = loadAiConfig(this.env, this.store.aiKeys());
+  }
+
+  keys() {
+    const all = loadAiConfig(this.env, this.fixed ? {} : this.store.aiKeys()).providers;
+    const pick = (i) => (this.fixed ? this.ai.providers[i] : all[i]);
+    return { primary: describeKey(pick(0)), fallback: describeKey(pick(1)) };
+  }
+
+  /** a tiny request to check a key works; returns { ok, message } */
+  async testKey(index) {
+    const p = this.ai.providers[index];
+    if (!p) return { ok: false, message: 'No key saved here.' };
+    try {
+      await complete(p, [{ role: 'user', content: 'Reply with the single word: OK' }], { maxTokens: 300, fetchImpl: this.fetchImpl, timeoutMs: 30000 });
+      return { ok: true, message: `Works: ${p.name} answered.` };
+    } catch (e) {
+      const m = e.message;
+      const hint = / 401| 403/.test(m) ? 'The key was refused. Copy it again, whole.' : / 429/.test(m) ? 'The key works but its free limit is used up for now.' : m;
+      return { ok: false, message: hint };
+    }
   }
 
   get ready() {
@@ -276,4 +315,4 @@ class Teacher {
   }
 }
 
-module.exports = { clean, Teacher, loadAiConfig, complete, forWhatsApp, systemPrompt, PROVIDERS, LIMITS, AiError };
+module.exports = { clean, describeKey, Teacher, loadAiConfig, complete, forWhatsApp, systemPrompt, PROVIDERS, LIMITS, AiError };

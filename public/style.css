@@ -62,3 +62,7 @@ th { color: var(--dim); font-weight: 600; }
 .stack { display: grid; gap: .9rem; }
 .stack p { margin: 0; }
 label .row { align-items: baseline; }
+.keyrow { display: grid; gap: .4rem; }
+.keyrow + .keyrow { border-top: 1px solid var(--line); padding-top: .9rem; }
+.keyfields { display: grid; grid-template-columns: 10rem 1fr auto auto auto; gap: .5rem; align-items: center; }
+@media (max-width: 40rem) { .keyfields { grid-template-columns: 1fr 1fr; } .keyfields input { grid-column: 1 / -1; } }

@@ -37,6 +37,7 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, logger }) {
   };
   let failures = [];
   let lastPair = 0;
+  let lastTest = 0;
 
   function authed(req) {
     const m = /(?:^|;\s*)gs=(\d+)\.([\w-]+)/.exec(req.headers.cookie || '');
@@ -92,7 +93,7 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, logger }) {
       me: app.me,
       error: app.lastError,
       qr: app.qr ? await QRCode.toDataURL(app.qr, { margin: 1, width: 280 }) : null,
-      ai: app.teacher ? { ...app.teacher.status(), persona: (app.store.state.ai || {}).persona || '', notes: (app.store.state.ai || {}).notes || '', teacher: (app.store.state.ai || {}).teacher || '', styleSamples: ((app.store.state.ai || {}).style || []).length } : null,
+      ai: app.teacher ? { ...app.teacher.status(), keys: app.teacher.keys(), persona: (app.store.state.ai || {}).persona || '', notes: (app.store.state.ai || {}).notes || '', teacher: (app.store.state.ai || {}).teacher || '', styleSamples: ((app.store.state.ai || {}).style || []).length } : null,
       access: app.store.state.access,
       owners: app.store.state.owners,
       envOwners: config.owners,
@@ -143,6 +144,19 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, logger }) {
       } catch (e) {
         return send(res, 400, { error: e.message });
       }
+    }
+    if (url === '/api/aikey' && app.store && app.teacher) {
+      const slot = body.slot === 'fallback' ? 'fallback' : body.slot === 'primary' ? 'primary' : null;
+      if (!slot || !app.store.setAiKey(slot, String(body.provider), body.key)) {
+        return send(res, 400, { error: 'That key does not look right. Paste the whole key, with no spaces.' });
+      }
+      app.teacher.refresh();
+      return send(res, 200, { ok: true });
+    }
+    if (url === '/api/aitest' && app.teacher) {
+      if (Date.now() - lastTest < 5000) return send(res, 429, { error: 'Wait a few seconds between tests.' });
+      lastTest = Date.now();
+      return send(res, 200, await app.teacher.testKey(body.slot === 'fallback' ? 1 : 0));
     }
     if (url === '/api/ai' && app.store) {
       if (!app.store.setAi(String(body.name), body.value)) return send(res, 400, { error: 'That value is not allowed.' });

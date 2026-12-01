@@ -56,3 +56,26 @@ test('settings are validated and form posts are refused', async (t) => {
   assert.equal(form.status, 400);
   assert.equal(store.settings(G).antibug, true);
 });
+
+test('AI keys: saved through the dashboard, never sent back in full', async (t) => {
+  const { Teacher } = require('../src/ai');
+  const mem = new Map();
+  const store = new Store({ get: (k) => mem.get(k) ?? null, set: (k, v) => mem.set(k, v) });
+  const teacher = new Teacher({ config: { botName: 'GS', prefix: '.' }, store, logger: { warn() {} }, env: {}, fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'OK' } }] }) }) });
+  const app = { status: 'connected', qr: null, me: null, lastError: '', store, teacher, groups: [] };
+  const server = createWeb({ app, config: { botName: 'GS', prefix: '.', adminPassword: 'pw', sessionSecret: 's', dryRun: false, owners: [] }, requestPairingCode: async () => '', refreshGroups: async () => {}, logger: { warn() {} } });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (p, body, cookie) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) });
+  assert.equal((await post('/api/aikey', { slot: 'primary', provider: 'groq', key: 'gsk_secretvalue9999' })).status, 401);
+  const cookie = (await post('/api/login', { password: 'pw' })).headers.get('set-cookie').split(';')[0];
+  assert.equal((await post('/api/aikey', { slot: 'primary', provider: 'groq', key: 'gsk_secretvalue9999' }, cookie)).status, 200);
+  const raw = await (await fetch(`${base}/api/state`, { headers: { cookie } })).text();
+  assert.ok(!raw.includes('gsk_secretvalue'), 'the key never reaches the browser');
+  assert.match(raw, /"hint":"…9999"/);
+  assert.ok(!mem.get('app:state') || !mem.get('app:state').includes('gsk_'), 'kept apart from the general state');
+  assert.ok(teacher.ready, 'works without a restart');
+  assert.deepEqual(await (await post('/api/aitest', { slot: 'primary' }, cookie)).json(), { ok: true, message: 'Works: groq answered.' });
+  assert.equal((await post('/api/aikey', { slot: 'primary', provider: 'groq', key: 'bad key' }, cookie)).status, 400);
+});

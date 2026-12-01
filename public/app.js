@@ -82,11 +82,60 @@ async function saveAi(name, value) {
   load();
 }
 
-function aiCard(ai) {
-  if (!ai.ready) {
-    return el('div', { className: 'card' },
-      el('p', { textContent: 'The AI teacher needs a free AI key. In Render open Environment, add AI_API_KEY (a free key from console.groq.com), save, and redeploy. Details are in the README.' }));
+const KEY_HELP = {
+  groq: 'Free key: console.groq.com → API Keys → Create API Key',
+  gemini: 'Free key: aistudio.google.com → Get API key → Create API key',
+  openrouter: 'Free key: openrouter.ai → Keys → Create Key'
+};
+
+function keyRow(slot, label, current, defaultProvider) {
+  const provider = el('select');
+  for (const [v, t] of [['groq', 'Groq'], ['gemini', 'Google Gemini'], ['openrouter', 'OpenRouter']]) {
+    provider.append(el('option', { value: v, textContent: t, selected: (current ? current.provider : defaultProvider) === v }));
   }
+  const key = el('input', { type: 'password', autocomplete: 'off', spellcheck: false, placeholder: current ? `Saved (${current.hint}). Paste a new key to replace it.` : 'Paste your API key here' });
+  const help = el('p', { className: 'hint', textContent: KEY_HELP[provider.value] });
+  provider.addEventListener('change', () => { help.textContent = KEY_HELP[provider.value]; });
+  const result = el('p', { className: 'hint', role: 'status', textContent: current ? `Saved (${current.hint}${current.source === 'environment' ? ', from Render settings' : ''}).` : 'Not set.' });
+  const saveBtn = el('button', { type: 'button', textContent: 'Save' });
+  const testBtn = el('button', { type: 'button', className: 'quiet', textContent: 'Test', disabled: !current });
+  const clearBtn = el('button', { type: 'button', className: 'quiet', textContent: 'Remove', hidden: !current || current.source !== 'dashboard' });
+  async function store(value) {
+    try {
+      await api('aikey', { slot, provider: provider.value, key: value });
+      key.value = '';
+      drawnAi = '';
+      await load();
+    } catch (e) {
+      result.textContent = e.message;
+    }
+  }
+  saveBtn.addEventListener('click', () => {
+    if (!key.value.trim()) { result.textContent = 'Paste a key first.'; return; }
+    store(key.value);
+  });
+  clearBtn.addEventListener('click', () => store(''));
+  testBtn.addEventListener('click', async () => {
+    result.textContent = 'Testing…';
+    try {
+      const r = await api('aitest', { slot });
+      result.textContent = `${r.ok ? '✅' : '❌'} ${r.message}`;
+    } catch (e) {
+      result.textContent = e.message;
+    }
+  });
+  return el('div', { className: 'keyrow' },
+    el('b', { textContent: label }),
+    el('div', { className: 'keyfields' }, provider, key, saveBtn, testBtn, clearBtn),
+    help, result);
+}
+
+function aiCard(ai) {
+  const keys = el('div', { className: 'card stack' },
+    keyRow('primary', 'Main AI key', ai.keys.primary, 'groq'),
+    keyRow('fallback', 'Backup AI key (optional, used when the main one runs out)', ai.keys.fallback, 'gemini'),
+    el('p', { className: 'hint', textContent: 'Keys are stored encrypted and never shown again in full.' }));
+  if (!ai.ready) return el('div', { className: 'stack' }, keys);
   const name = el('input', { value: ai.teacher, placeholder: 'Mr. Rhizzy', maxLength: 60 });
   name.addEventListener('change', () => saveAi('teacher', name.value));
   const persona = el('textarea', { rows: 4, maxLength: 3000, value: ai.persona, placeholder: 'I teach JSS2 maths. I am patient, I use everyday Nigerian examples, and I always end with a question to check understanding.' });
@@ -95,12 +144,12 @@ function aiCard(ai) {
   const count = el('span', { className: 'hint', textContent: `${ai.notes.length.toLocaleString()} / 30,000` });
   notes.addEventListener('input', () => { count.textContent = `${notes.value.length.toLocaleString()} / 30,000`; });
   notes.addEventListener('change', () => saveAi('notes', notes.value));
-  return el('div', { className: 'card stack' },
-    el('p', { className: 'hint', textContent: `Using ${ai.providers.join(', then ')}. ${ai.today} of ${ai.dailyLimit} free questions used today. Learned from ${ai.styleSamples} of your messages.` }),
+  return el('div', { className: 'stack' }, keys, el('div', { className: 'card stack' },
+    el('p', { className: 'hint usage', textContent: `Using ${ai.providers.join(', then ')}. ${ai.today} of ${ai.dailyLimit} free questions used today. Learned from ${ai.styleSamples} of your messages.` }),
     el('label', {}, 'Your name, as students call you', name),
     el('label', {}, 'How you teach and talk', persona),
     el('label', {}, el('span', { className: 'row' }, 'Course notes', count), notes),
-    el('p', { className: 'hint', textContent: 'Switch it on per group below. Students ask with .ask, by tagging the bot, or by replying to its answer.' }));
+    el('p', { className: 'hint', textContent: 'Switch it on per group below. Students ask with .ask, by tagging the bot, or by replying to its answer.' })));
 }
 
 async function save(id, name, value) {
@@ -173,12 +222,13 @@ function render(s) {
     ['Bot replies', s.stats.bots], ['Removed', s.stats.kicked], ['Lockdowns', s.stats.raids]
   ].map(([k, v]) => el('div', { className: 'tile' }, el('strong', { textContent: v || 0 }), el('span', { textContent: k }))));
 
-  const aiSig = JSON.stringify(s.ai && [s.ai.ready, s.ai.teacher, s.ai.persona, s.ai.notes.length, s.ai.providers]);
+  const aiSig = JSON.stringify(s.ai && [s.ai.ready, s.ai.teacher, s.ai.persona, s.ai.notes.length, s.ai.providers, s.ai.keys]);
   if (s.ai && aiSig !== drawnAi) {
     drawnAi = aiSig;
     $('ai').replaceChildren(aiCard(s.ai));
   }
-  if (s.ai && s.ai.ready) $('ai').querySelector('p.hint').textContent = `Using ${s.ai.providers.join(', then ')}. ${s.ai.today} of ${s.ai.dailyLimit} free questions used today. Learned from ${s.ai.styleSamples} of your messages.`;
+  const usage = $('ai').querySelector('.usage');
+  if (s.ai && s.ai.ready && usage) usage.textContent = `Using ${s.ai.providers.join(', then ')}. ${s.ai.today} of ${s.ai.dailyLimit} free questions used today. Learned from ${s.ai.styleSamples} of your messages.`;
 
   const control = JSON.stringify([s.access, s.owners, s.timezone]);
   if (s.access && control !== drawnControl) {

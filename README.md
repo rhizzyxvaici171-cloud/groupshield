@@ -47,8 +47,8 @@ Every answer starts with 🤖, and the AI never claims to be you, so students al
 
 1. Get a free key at [console.groq.com](https://console.groq.com) → *API Keys*. That gives roughly 1,000 questions a day.
 2. Optional backup: a free key at [aistudio.google.com](https://aistudio.google.com) → *Get API key*. It is used automatically when Groq's free limit runs out.
-3. In Render open *Environment* and add `AI_API_KEY` (and `AI_FALLBACK_API_KEY` for the backup). Save and redeploy.
-4. On the dashboard, under **AI teacher**, write your name, how you teach, and paste your course notes.
+3. Open your dashboard, go to **AI teacher**, paste the key under **Main AI key** (and the Gemini key under **Backup**), click **Save**, then **Test**. It works at once, no redeploy. Keys are stored encrypted with `SESSION_SECRET` and never shown again in full. (You can also set `AI_API_KEY` in Render's *Environment* instead; a key saved on the dashboard takes priority.)
+4. In the same section, write your name, how you teach, and paste your course notes.
 5. In each class group, send `.ai on` and `.topic JSS2 Mathematics` (or use the dashboard).
 
 **Limits that keep it free:** one question every 15 seconds per student, 25 per student a day, 400 per group a day, and 800 in total a day (`AI_DAILY_LIMIT`). Free plans can change, so check the providers' pages.
@@ -138,7 +138,7 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 66 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 70 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
 

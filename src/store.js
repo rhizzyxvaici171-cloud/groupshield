@@ -156,6 +156,29 @@ class Store {
     return true;
   }
 
+  // ---- AI keys pasted on the dashboard ----
+  // Kept apart from the rest of the state so they are never sent to a browser,
+  // and encrypted with SESSION_SECRET like the WhatsApp login.
+  aiKeys() {
+    try {
+      return JSON.parse(this.storage.get('app:aikeys')) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  setAiKey(slot, provider, key) {
+    if (!['primary', 'fallback'].includes(slot) || !['groq', 'gemini', 'openrouter'].includes(provider)) return false;
+    const k = typeof key === 'string' ? key.trim() : '';
+    if (k && (k.length < 10 || k.length > 300 || /\s/.test(k))) return false;
+    const all = this.aiKeys();
+    if (k) all[slot] = { provider, key: k };
+    else delete all[slot];
+    this.storage.set('app:aikeys', JSON.stringify(all));
+    if (this.storage.flushSoon) this.storage.flushSoon();
+    return true;
+  }
+
   // ---- strikes: separate counters per kind, matched on any id ----
   strike(jid, who, kind = 'rule') {
     const list = this._group(jid).strikes[kind];

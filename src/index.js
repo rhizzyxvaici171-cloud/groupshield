@@ -10,7 +10,7 @@ const { Store } = require('./store');
 const { Guard, ActionQueue, withTimeout } = require('./guard');
 const commands = require('./commands');
 const { createWeb } = require('./web');
-const { Teacher, loadAiConfig } = require('./ai');
+const { Teacher } = require('./ai');
 const ids = require('./ids');
 
 loadDotEnv();
@@ -189,7 +189,7 @@ async function main() {
   if (stopping) return;
   await storage.init();
   app.store = new Store(storage);
-  app.teacher = new Teacher({ config, store: app.store, logger, aiConfig: loadAiConfig() });
+  app.teacher = new Teacher({ config, store: app.store, logger });
   if (app.teacher.ready) logger.info({ ai: app.teacher.status().providers }, 'AI teacher ready');
   process.on('unhandledRejection', (e) => logger.error({ error: String(e?.message || e) }, 'unhandled rejection'));
   setInterval(() => {
