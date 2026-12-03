@@ -332,6 +332,43 @@ class Store {
     return { topic: list[i], number: i + 1, of: list.length };
   }
 
+  // ---- one-off classes scheduled from the dashboard ----
+  scheduledClasses(jid) {
+    const g = this.state.groups[jid];
+    return ((g && g.classes) || []).slice().sort((a, b) => a.at - b.at);
+  }
+
+  /** at: time in ms (UTC); label: the local time as the owner typed it */
+  addClass(jid, { topic, at, label, wait = true }) {
+    const t = typeof topic === 'string' ? topic.trim() : '';
+    if (t.length < 2 || t.length > 120 || !Number.isFinite(at)) return null;
+    const g = this._group(jid);
+    g.classes ||= [];
+    if (g.classes.length >= 30) return null;
+    const cls = { id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, topic: t, at, label: String(label || '').slice(0, 40), wait: wait !== false };
+    g.classes.push(cls);
+    this.save(true);
+    return cls;
+  }
+
+  removeClass(jid, id) {
+    const g = this.state.groups[jid];
+    if (!g || !g.classes) return false;
+    const before = g.classes.length;
+    g.classes = g.classes.filter((c) => c.id !== id);
+    this.save(true);
+    return g.classes.length !== before;
+  }
+
+  /** classes whose time has come, across all groups */
+  dueClasses(now = Date.now()) {
+    const out = [];
+    for (const [jid, g] of Object.entries(this.state.groups)) {
+      for (const cls of g.classes || []) if (cls.at <= now) out.push({ jid, cls });
+    }
+    return out;
+  }
+
   /** true once per day per group and event, so a schedule fires only once */
   claimSchedule(jid, what, day) {
     const g = this._group(jid);

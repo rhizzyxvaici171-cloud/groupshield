@@ -11,6 +11,7 @@ const { Guard, ActionQueue, withTimeout } = require('./guard');
 const commands = require('./commands');
 const { createWeb } = require('./web');
 const { Teacher } = require('./ai');
+const { startKeepAwake } = require('./keepalive');
 const ids = require('./ids');
 
 loadDotEnv();
@@ -217,6 +218,7 @@ async function main() {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   const web = createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhatsApp, logger });
   web.listen(config.port, config.host, () => logger.info(`dashboard on http://${config.host}:${config.port}`));
+  app.keepAwake = startKeepAwake({ url: config.keepAwakeUrl, logger });
 
   baileys = await import('@whiskeysockets/baileys');
   if (config.startDelaySeconds) {

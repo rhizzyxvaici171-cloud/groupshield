@@ -349,7 +349,8 @@ def('teach', 'admin', 'AI teacher', 'topic - start a live class (asks who is onl
   const t = x.guard.teacher;
   if (!t || !t.ready) return x.reply(AI_OFF);
   if (!x.rest) return x.reply(`Use ${x.p}teach SQL injection`);
-  const r = await x.guard.classroom.announce(x.chat, x.rest.slice(0, 120), { by: 'owner' });
+  // Switches on the AI teacher and auto-answer for the group, then asks who is online.
+  const r = await x.guard.startClass(x.chat, x.rest.slice(0, 120), { by: 'owner' });
   if (r.error) return x.reply(`${r.error} End it with ${x.p}endclass`);
   return null;
 }, { aliases: ['class'] });

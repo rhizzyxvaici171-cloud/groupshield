@@ -53,6 +53,8 @@ function loadConfig(env = process.env) {
     flushSeconds: Number(env.FLUSH_SECONDS) || (env.DATABASE_URL ? 900 : 5),
     // On Render the old copy runs on for about a minute after a deploy.
     startDelaySeconds: Number(env.START_DELAY_SECONDS ?? (env.RENDER ? 90 : 0)) || 0,
+    // Render sets RENDER_EXTERNAL_URL; KEEP_AWAKE=0 turns the self-visit off.
+    keepAwakeUrl: /^(0|false|no)$/i.test(env.KEEP_AWAKE || '') ? '' : env.KEEP_AWAKE_URL || env.RENDER_EXTERNAL_URL || '',
     thresholds: parseThresholds(env.THRESHOLDS)
   };
 }

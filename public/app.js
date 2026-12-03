@@ -26,6 +26,8 @@ let timer = null;
 let drawnGroups = '';
 let drawnControl = '';
 let drawnAi = '';
+const openCards = new Set(); // group cards left open across refreshes
+const classLists = new Map(); // group id -> its class list, refreshed on every poll
 
 async function api(path, body) {
   const res = await fetch(`/api/${path}`, body === undefined ? {} : {
@@ -203,10 +205,73 @@ function groupCard(g, bounds) {
   syllabus.addEventListener('change', () => save(g.id, 'syllabus', syllabus.value));
 
   const badge = el('span', { className: g.botAdmin ? 'badge ok' : 'badge bad', textContent: g.botAdmin ? 'Bot is admin' : 'Make the bot an admin' });
-  return el('details', { className: 'card' },
+  const card = el('details', { className: 'card', open: openCards.has(g.id) },
     el('summary', {}, el('b', { textContent: g.name }), el('span', { className: 'hint', textContent: `${g.members} members` }), badge),
+    classBlock(g),
     toggles, fields, el('label', {}, 'Rules', rules), el('label', { className: 'gap' }, 'Banned words', words),
     el('label', { className: 'gap' }, 'Syllabus for the daily class', syllabus));
+  card.addEventListener('toggle', () => (card.open ? openCards.add(g.id) : openCards.delete(g.id)));
+  return card;
+}
+
+/** start a class now or at a set time; the list part refreshes on its own */
+function classBlock(g) {
+  const topic = el('input', { placeholder: 'Topic, e.g. SQL injection', maxLength: 120 });
+  const when = el('input', { type: 'datetime-local' });
+  const wait = el('input', { type: 'checkbox', checked: true });
+  const msg = el('p', { className: 'hint', role: 'status' });
+  const act = async (body, done) => {
+    msg.textContent = 'Working…';
+    try {
+      await api('class', { id: g.id, ...body });
+      msg.textContent = done;
+      if (body.action !== 'cancel') topic.value = '';
+      when.value = '';
+      load();
+    } catch (e) {
+      msg.textContent = e.message;
+    }
+  };
+  const schedule = el('button', { type: 'button', textContent: 'Schedule' });
+  schedule.addEventListener('click', () => {
+    if (!topic.value.trim() || !when.value) { msg.textContent = 'Write a topic and pick a date and time.'; return; }
+    act({ action: 'schedule', topic: topic.value, at: when.value, wait: wait.checked }, '✅ Scheduled. The AI teacher and auto-answer switch on when it starts.');
+  });
+  const now = el('button', { type: 'button', className: 'quiet', textContent: 'Start now' });
+  now.addEventListener('click', () => {
+    if (!topic.value.trim()) { msg.textContent = 'Write a topic first.'; return; }
+    act({ action: 'now', topic: topic.value, wait: wait.checked }, wait.checked ? '✅ Asked who is online. The class starts when enough people react.' : '✅ Class started.');
+  });
+  const list = el('div', { className: 'classlist' });
+  classLists.set(g.id, { list, act });
+  fillClasses(g);
+  return el('div', { className: 'classes' },
+    el('b', { textContent: 'Classes' }),
+    el('div', { className: 'classfields' }, topic, when, schedule, now),
+    el('label', { className: 'check' }, wait, 'Ask who is online first (starts after enough reactions)'),
+    msg, list);
+}
+
+function fillClasses(g) {
+  const box = classLists.get(g.id);
+  if (!box) return;
+  const rows = [];
+  if (g.liveClass) {
+    const c = g.liveClass;
+    const state = c.stage === 'waiting' ? `waiting: ${c.reacted} of ${c.needed} reacted` : 'teaching now';
+    const go = el('button', { type: 'button', className: 'quiet', textContent: 'Start now', hidden: c.stage !== 'waiting' });
+    go.addEventListener('click', () => box.act({ action: 'start' }, '✅ Started.'));
+    const stop = el('button', { type: 'button', className: 'quiet danger', textContent: 'End' });
+    stop.addEventListener('click', () => box.act({ action: 'end' }, 'Class ended.'));
+    rows.push(el('div', { className: 'classrow live' }, el('span', { textContent: `🔴 ${c.topic} (${state})` }), go, stop));
+  }
+  for (const c of g.classes) {
+    const cancel = el('button', { type: 'button', className: 'quiet', textContent: 'Cancel' });
+    cancel.addEventListener('click', () => box.act({ action: 'cancel', classId: c.id }, 'Cancelled.'));
+    rows.push(el('div', { className: 'classrow' }, el('span', { textContent: `🗓️ ${c.label}: ${c.topic}${c.wait ? '' : ' (starts at once)'}` }), cancel));
+  }
+  if (!rows.length) rows.push(el('p', { className: 'hint', textContent: 'No classes scheduled.' }));
+  box.list.replaceChildren(...rows);
 }
 
 function render(s) {
@@ -243,9 +308,11 @@ function render(s) {
   }
 
   // Redraw only on change so an open panel or half-typed rule is not lost.
-  const sig = JSON.stringify(s.groups.map((g) => [g.id, g.name, g.members, g.botAdmin]));
+  const sig = JSON.stringify(s.groups.map((g) => [g.id, g.name, g.members, g.botAdmin, g.settings.ai, g.settings.aiAuto]));
+  for (const g of s.groups) fillClasses(g);
   if (sig !== drawnGroups) {
     drawnGroups = sig;
+    classLists.clear();
     $('groups').replaceChildren(...(s.groups.length
       ? s.groups.map((g) => groupCard(g, s.bounds))
       : [el('p', { className: 'hint', textContent: s.status === 'connected' ? 'Add this number to a group and make it an admin.' : 'Groups appear here once WhatsApp is linked.' })]));

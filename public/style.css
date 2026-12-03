@@ -68,3 +68,11 @@ label .row { align-items: baseline; }
 @media (max-width: 40rem) { .keyfields { grid-template-columns: 1fr 1fr; } .keyfields input { grid-column: 1 / -1; } }
 .danger { color: var(--bad) !important; }
 .danger.armed { background: var(--bad); color: var(--card) !important; border-color: var(--bad); }
+.classes { display: grid; gap: .5rem; padding: .9rem; margin-bottom: 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.classfields { display: grid; grid-template-columns: 1fr 13rem auto auto; gap: .5rem; align-items: center; }
+@media (max-width: 40rem) { .classfields { grid-template-columns: 1fr 1fr; } .classfields input:first-child { grid-column: 1 / -1; } }
+.classes p { margin: 0; }
+.classlist { display: grid; gap: .35rem; }
+.classrow { display: flex; gap: .5rem; align-items: center; justify-content: space-between; font-size: .95rem; }
+.classrow span { overflow-wrap: anywhere; }
+.classrow.live { font-weight: 600; }

@@ -63,6 +63,26 @@ function localClock(timeZone, now = new Date()) {
 
 const toMinutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 
+/** "2026-12-04T18:00" in a time zone -> ms since epoch (UTC) */
+function zonedToUtc(local, timeZone) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/.exec(String(local || ''));
+  if (!m) return NaN;
+  const [, y, mo, d, h, mi] = m.map(Number);
+  const wanted = Date.UTC(y, mo - 1, d, h, mi);
+  // Find the zone's offset at that moment; a second pass settles DST edges.
+  let guess = wanted;
+  for (let i = 0; i < 2; i++) {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    }).formatToParts(new Date(guess)).map((x) => [x.type, Number(x.value)]));
+    const shown = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+    guess += wanted - shown;
+  }
+  return guess;
+}
+
+const LATE_LIMIT_MS = 60 * 60000; // a class missed by more than an hour is skipped, not started late
+
 class Guard {
   constructor({ sock, config, store, logger, commands, queue, teacher }) {
     this.teacher = teacher || null;
@@ -261,14 +281,47 @@ class Guard {
         if (await this.queue.run(`auto${what}`, () => this.sock.groupSettingUpdate(jid, setting))) await this.send(jid, text);
       }
       // The daily class: the next topic from the syllabus, at the set time.
-      if (s.dailyTime && s.ai && s.syllabus.length && this.teacher && this.teacher.ready && !this.classroom.active(jid)) {
+      // Up to an hour late still counts, in case the host was restarting.
+      if (s.dailyTime && s.syllabus.length && !this.classroom.active(jid)) {
         const late = clock.minutes - toMinutes(s.dailyTime);
-        if (late >= 0 && late <= 10 && this.store.claimSchedule(jid, 'lesson', clock.day)) {
+        if (late >= 0 && late <= 60 && this.store.claimSchedule(jid, 'lesson', clock.day)) {
           const next = this.store.nextTopic(jid);
-          if (next) await this.classroom.announce(jid, `${next.topic} (lesson ${next.number} of ${next.of})`, { by: 'daily' });
+          if (next) await this.startClass(jid, `${next.topic} (lesson ${next.number} of ${next.of})`, { by: 'daily' });
         }
       }
     }
+
+    // One-off classes scheduled on the dashboard.
+    const nowMs = now.getTime();
+    for (const { jid, cls } of this.store.dueClasses(nowMs)) {
+      if (nowMs - cls.at > LATE_LIMIT_MS) {
+        this.store.removeClass(jid, cls.id);
+        this.store.incident({ type: 'class', group: jid, name: '', who: '-', detail: `class "${cls.topic}" (${cls.label}) was missed`, action: 'skipped' });
+        await this.alert([`⏰ The class "${cls.topic}" set for ${cls.label} was missed because the bot was offline.`]);
+        continue;
+      }
+      if (this.classroom.active(jid)) continue; // try again when the current class ends
+      this.store.removeClass(jid, cls.id);
+      await this.startClass(jid, cls.topic, { by: 'scheduled', wait: cls.wait });
+    }
+  }
+
+  /**
+   * Start a class the way the owner set it up: the AI teacher and auto-answer
+   * are switched on for the group first, so students can ask during the class.
+   */
+  async startClass(jid, topic, { by = 'owner', wait = true, quoted } = {}) {
+    if (!this.teacher || !this.teacher.ready) {
+      await this.alert([`⚠️ The class "${topic}" could not start: the AI teacher has no key. Add one on the dashboard.`]);
+      return { error: 'The AI teacher has no key yet. Add one on the dashboard.' };
+    }
+    const s = this.store.settings(jid);
+    if (!s.ai) this.store.set(jid, 'ai', true);
+    if (!s.aiAuto) this.store.set(jid, 'aiAuto', true);
+    const r = await this.classroom.announce(jid, topic, { by, quoted });
+    if (r.error) return r;
+    if (!wait) return this.classroom.start(jid);
+    return r;
   }
 
   /** reactions: used to count who is online for a class */
@@ -669,4 +722,4 @@ class Guard {
   }
 }
 
-module.exports = { Guard, ActionQueue, withTimeout, localClock };
+module.exports = { Guard, ActionQueue, withTimeout, localClock, zonedToUtc };

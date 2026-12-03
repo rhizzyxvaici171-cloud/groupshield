@@ -8,6 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 const { GROUP_DEFAULTS, BOUNDS } = require('./store');
+const { zonedToUtc } = require('./guard');
 
 const GLOBALS = ['access', 'owners', 'timezone'];
 
@@ -100,7 +101,17 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhats
       timezone: app.store.state.timezone,
       stats: app.store.state.stats,
       incidents: app.store.state.incidents.slice(0, 50),
-      groups: app.groups.map((g) => ({ ...g, settings: app.store.settings(g.id) })),
+      groups: app.groups.map((g) => {
+        const live = app.guard && app.guard.classroom.active(g.id);
+        return {
+          ...g,
+          settings: app.store.settings(g.id),
+          classes: app.store.scheduledClasses(g.id).map((c) => ({ id: c.id, topic: c.topic, label: c.label, at: c.at, wait: c.wait })),
+          liveClass: live ? { topic: live.topic, stage: live.stage, reacted: live.reactors.size, needed: live.needed } : null
+        };
+      }),
+      keepAwake: !!(app.keepAwake && app.keepAwake.enabled),
+      now: Date.now(),
       bounds: BOUNDS
     };
   }
@@ -153,6 +164,34 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhats
       } catch (e) {
         return send(res, 400, { error: e.message });
       }
+    }
+    if (url === '/api/class' && app.store) {
+      const group = String(body.id || '');
+      if (!app.groups.some((g) => g.id === group)) return send(res, 400, { error: 'Unknown group.' });
+      const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
+      if (body.action === 'schedule') {
+        const tz = app.store.state.timezone || 'UTC';
+        const at = zonedToUtc(body.at, tz);
+        if (!Number.isFinite(at)) return send(res, 400, { error: 'Pick a date and time.' });
+        if (at < Date.now() - 60000) return send(res, 400, { error: 'That time has already passed.' });
+        if (at > Date.now() + 90 * 86400000) return send(res, 400, { error: 'Pick a time within the next 90 days.' });
+        const cls = app.store.addClass(group, { topic, at, label: `${String(body.at).replace('T', ' ')} (${tz})`, wait: body.wait !== false });
+        if (!cls) return send(res, 400, { error: 'Write a topic (2 to 120 characters). Up to 30 classes can be waiting per group.' });
+        return send(res, 200, { ok: true, id: cls.id });
+      }
+      if (body.action === 'cancel') return send(res, app.store.removeClass(group, String(body.classId)) ? 200 : 404, { ok: true });
+      if (!app.guard) return send(res, 400, { error: 'WhatsApp is not connected right now.' });
+      if (body.action === 'now') {
+        if (topic.length < 2 || topic.length > 120) return send(res, 400, { error: 'Write a topic (2 to 120 characters).' });
+        const r = await app.guard.startClass(group, topic, { by: 'dashboard', wait: body.wait !== false });
+        return r.error ? send(res, 400, { error: r.error }) : send(res, 200, { ok: true });
+      }
+      if (body.action === 'start') {
+        const r = await app.guard.classroom.start(group);
+        return r.error ? send(res, 400, { error: r.error }) : send(res, 200, { ok: true });
+      }
+      if (body.action === 'end') return send(res, 200, { ok: app.guard.classroom.end(group) });
+      return send(res, 400, { error: 'Unknown action.' });
     }
     if (url === '/api/aikey' && app.store && app.teacher) {
       const slot = body.slot === 'fallback' ? 'fallback' : body.slot === 'primary' ? 'primary' : null;
