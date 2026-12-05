@@ -24,6 +24,14 @@ const GROUP_DEFAULTS = {
   nudgeTime: '09:00',    // daily check: nudges and warnings
   removeTime: '16:00',   // warned members who stayed silent are removed
   weeklyChampion: true,  // Sunday: student of the week
+  // On/off switches for features that also have times or lists, so turning
+  // one off keeps its settings for later.
+  dailyOn: true,         // the daily class (needs a time and a syllabus)
+  autoSchedule: true,    // daily close/open of the group
+  reminders: true,       // "class in 10 minutes"
+  anonQuestions: true,   // .anon from a private chat
+  pictureQuestions: true, // students may ask about pictures
+  studentCommands: true, // .leaderboard, .points, .summary for students
   dailyTime: '',
   syllabus: [],
   rules: '',
@@ -96,6 +104,8 @@ function cleanGlobal(name, value) {
   if (name === 'access') return ['owner', 'admins'].includes(value) ? value : undefined;
   if (name === 'timezone') return validTimezone(value) ? value : undefined;
   if (name === 'reportTime') return value === '' || TIME.test(value) ? value : undefined;
+  // Bot-wide switches. dryRun and blockAttackers start from the hosting settings.
+  if (['reportOn', 'learnStyle', 'dryRun', 'blockAttackers'].includes(name)) return typeof value === 'boolean' ? value : undefined;
   if (name === 'owners') {
     const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,]+/) : null;
     if (!list) return undefined;
@@ -119,6 +129,8 @@ class Store {
     this.state.access ||= 'owner';
     this.state.timezone ||= 'UTC';
     if (this.state.reportTime === undefined) this.state.reportTime = '21:00'; // owner's evening report
+    if (this.state.reportOn === undefined) this.state.reportOn = true;
+    if (this.state.learnStyle === undefined) this.state.learnStyle = true;
     this.state.groups ||= {};
     this.state.incidents ||= [];
     this.state.stats ||= { scanned: 0, bugs: 0, deleted: 0, warned: 0, kicked: 0, raids: 0, bots: 0, since: new Date().toISOString() };

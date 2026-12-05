@@ -122,6 +122,30 @@ npm start
 
 Open http://localhost:3000 and sign in with the password printed in the terminal.
 
+## Switches
+
+Every feature has an on/off switch, on the dashboard and as a command. Turning one off keeps its settings (times, syllabus, words) for when you turn it back on.
+
+On the dashboard, each group card is organised into sections: **Protection**, **AI teacher**, **Classes**, **Inactive members** and **Group**. Each switch has its own settings right under it, greyed out while it is off.
+
+| In a group (`.name on/off`) | What it switches |
+|---|---|
+| `shield` | all protection in the group |
+| `antibug` `antispam` `antiraid` `antitag` `antibot` `antiword` `antifake` | each protection |
+| `ai` `autoanswer` `pictures` `anonymous` `studentcommands` | the AI teacher, answering without a tag, picture questions, `.anon`, and students' `.leaderboard`/`.points`/`.summary` |
+| `studentclasses` `reminders` `dailyclass` `weekly` | students asking for classes, 10-minute reminders, the daily class, student of the week |
+| `inactivity` | reminding, warning and removing inactive members |
+| `autoschedule` `welcome` `goodbye` | daily close/open, welcome and goodbye messages |
+
+| Bot-wide (owner, `.name on/off`) | What it switches |
+|---|---|
+| `report` | your evening report |
+| `learnstyle` | the AI learning your writing style |
+| `testmode` | detect and log only; delete and remove nothing |
+| `blockattackers` | also blocking critical attackers on the linked number |
+
+`testmode` and `blockattackers` start from the `DRY_RUN` and `BLOCK_ATTACKERS` hosting settings. Once you flip them on the dashboard or by command, your choice wins and is remembered.
+
 ## Who controls it
 
 By default **only the owner** is obeyed: the linked number, `OWNER_NUMBERS`, and co-owners added on the dashboard or with `.addowner`. Anyone else who uses a command gets a warning and is removed at the third (admins are warned but never removed). Everyone may use `.rules`.
@@ -152,7 +176,7 @@ Send `.menu` in a group for the full list. Reply to a person, tag them or add th
 | Group | `.lock`/`.close` `.unlock`/`.open` `.autoclose 22:00` `.autoopen 06:00` `.tagall` `.hidetag` `.admins` `.groupinfo` `.link` `.resetlink` `.setname` `.setdesc` `.setrules` `.welcome` `.goodbye` `.requests` `.approve` `.reject` `.active` `.inactive` `.poll Q \| A \| B` |
 | AI teacher | `.ask` (everyone) `.ai on/off` `.autoanswer on/off` `.topic` `.teach topic` `.start` `.endclass` `.classsize 3` `.daily 18:00` `.syllabus a; b; c` `.studentclasses on/off` `.lesson topic` `.quiz topic` `.reveal` `.summary` and `.anon` (everyone), and owner-only `.savenote` `.myname` `.persona` `.note` `.notes` `.clearnotes` `.forgetstyle` |
 | Points | `.leaderboard` `.points` (everyone) `.attendance` `.resetpoints` `.weekly on/off` |
-| Owner | `.access owner/admins` `.addowner` `.delowner` `.owners` `.trust` `.untrust` `.trusted` `.timezone Africa/Lagos` |
+| Owner | `.access owner/admins` `.addowner` `.delowner` `.owners` `.trust` `.untrust` `.trusted` `.timezone Africa/Lagos` `.report` `.learnstyle` `.testmode` `.blockattackers` (each `on`/`off`) |
 
 ## Settings
 
@@ -193,7 +217,7 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 117 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 124 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
 

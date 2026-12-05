@@ -7,17 +7,60 @@ const el = (tag, props = {}, ...kids) => {
   return n;
 };
 
-const TOGGLES = [
-  ['enabled', 'Protection on'], ['antibug', 'Bug messages'], ['antispam', 'Spam and floods'],
-  ['antiraid', 'Raids'], ['antitag', 'Status tags'], ['antibot', 'Other bots'],
-  ['antiword', 'Banned words'], ['antifake', 'Foreign numbers'], ['ai', 'AI teacher'], ['aiAuto', 'AI answers questions automatically'],
-  ['studentClasses', 'Students can ask for a class'], ['inactivity', 'Remind, warn and remove inactive members'],
-  ['weeklyChampion', 'Student of the week (Sundays)'], ['welcome', 'Welcome message'], ['goodbye', 'Goodbye message']
+/**
+ * A group's settings, as sections of switches. Each switch may own settings
+ * shown under it, greyed out while it is off (they are kept for later).
+ * [setting, label, hint, [owned settings]]
+ */
+const SECTIONS = [
+  ['Protection', [
+    ['enabled', 'All protection in this group', 'The main switch. Off = the bot only watches.'],
+    ['antibug', 'Crash and bug messages', 'Deleted for everyone; the sender is warned or removed.'],
+    ['antispam', 'Spam and floods', 'Bursts and repeated messages.', ['floodCount', 'floodSeconds']],
+    ['antiraid', 'Raids and mass joins', 'Locks the group for a while.', ['raidJoins', 'lockMinutes']],
+    ['antitag', 'Status tags of the group', '"This group was mentioned" spam.'],
+    ['antibot', 'Other bots', 'Deletes their replies; warns whoever called them.'],
+    ['antiword', 'Banned words', '', ['words']],
+    ['antifake', 'Numbers from other countries', 'Removed on join, join requests refused.', ['allowedCodes']]
+  ], ['antilink', 'warnLimit']],
+  ['AI teacher', [
+    ['ai', 'AI teacher', 'Answers .ask, tags and replies to its answers.', ['aiTopic']],
+    ['aiAuto', 'Answer questions without a tag', 'Any student message that looks like a question.'],
+    ['pictureQuestions', 'Questions about pictures', 'Needs the Gemini key.'],
+    ['anonQuestions', 'Anonymous questions', 'Students send .anon to the bot privately.'],
+    ['studentCommands', 'Students can use .leaderboard, .points and .summary']
+  ]],
+  ['Classes', [
+    ['studentClasses', 'Students can ask for a class', '"@bot teach us XSS", up to 3 a day.'],
+    ['reminders', 'Reminder 10 minutes before a class'],
+    ['dailyOn', 'Daily class', 'The next syllabus topic, every day.', ['dailyTime', 'syllabus']],
+    ['weeklyChampion', 'Student of the week', 'Sundays at 18:00.']
+  ], ['classMin']],
+  ['Inactive members', [
+    ['inactivity', 'Remind, warn and remove inactive members', 'Silent for the set days: reminded. Silent again: warned, then removed at the set time. Admins are never removed.', ['inactiveDays', 'nudgeTime', 'removeTime']]
+  ]],
+  ['Group', [
+    ['autoSchedule', 'Close and open every day', 'Only admins can talk while closed.', ['autoClose', 'autoOpen']],
+    ['welcome', 'Welcome new members', 'With the rules.', ['rules']],
+    ['goodbye', 'Say goodbye when someone leaves']
+  ]]
 ];
-const NUMBERS = [
-  ['warnLimit', 'Warnings before removal'], ['floodCount', 'Flood: messages'], ['floodSeconds', 'Flood: seconds'],
-  ['raidJoins', 'Raid: joins per minute'], ['lockMinutes', 'Lockdown minutes'], ['classMin', 'Class: reactions to start'], ['inactiveDays', 'Inactive: days per step']
-];
+
+/** how each setting is edited */
+const FIELDS = {
+  floodCount: ['number', 'Messages'], floodSeconds: ['number', 'Within seconds'],
+  raidJoins: ['number', 'Joins per minute'], lockMinutes: ['number', 'Lock for minutes'],
+  warnLimit: ['number', 'Warnings before removal'], classMin: ['number', 'Reactions needed to start a class'],
+  inactiveDays: ['number', 'Days of silence per step'],
+  nudgeTime: ['time', 'Check and remind at'], removeTime: ['time', 'Remove warned members at'],
+  autoClose: ['time', 'Close at'], autoOpen: ['time', 'Open at'], dailyTime: ['time', 'Class at'],
+  aiTopic: ['text', 'Subject of this group', 'e.g. Ethical Hacking'],
+  allowedCodes: ['text', 'Allowed country codes', '234, 233'],
+  words: ['area', 'Words (comma separated)', 'scam, idiot'],
+  rules: ['area', 'Rules', 'Shown with .rules and the welcome message'],
+  syllabus: ['area', 'Syllabus, one topic per line', 'Networking basics\nLinux\nNmap'],
+  antilink: ['links', 'Links']
+};
 const STATUS = {
   starting: 'Starting', scan: 'Not linked', connecting: 'Connecting', connected: 'Protecting',
   replaced: 'Running elsewhere', banned: 'Refused by WhatsApp'
@@ -67,15 +110,35 @@ function controlCard(s) {
   owners.addEventListener('change', () => saveGlobal('owners', owners.value));
   const tz = el('input', { value: s.timezone, placeholder: 'Africa/Lagos' });
   tz.addEventListener('change', () => saveGlobal('timezone', tz.value.trim()));
-  const report = el('input', { type: 'time', value: s.reportTime || '' });
+  const report = el('input', { type: 'time', value: s.reportTime || '21:00' });
   report.addEventListener('change', () => saveGlobal('reportTime', report.value));
+  const sw = s.switches || {};
+  const row = (key, label, hint, owned) => {
+    const box = owned ? el('div', { className: 'owned' }, owned) : '';
+    const setOff = (on) => {
+      if (!owned) return;
+      box.classList.toggle('off', !on);
+      for (const i of box.querySelectorAll('input')) i.disabled = !on;
+    };
+    setOff(!!sw[key]);
+    return el('div', { className: 'setting' },
+      el('label', { className: 'switchrow' }, switchEl(sw[key], label, (on) => { setOff(on); saveGlobal(key, on); }),
+        el('span', {}, el('b', { textContent: label }), el('small', { textContent: hint }))),
+      box);
+  };
   const fixed = s.envOwners.length ? `Also owners from OWNER_NUMBERS: ${s.envOwners.join(', ')}. ` : '';
-  return el('div', { className: 'card fields' },
-    el('label', {}, 'Who can command the bot', access),
-    el('label', {}, 'Owner numbers, with country code', owners),
-    el('label', {}, 'Time zone for daily open/close', tz),
-    el('label', {}, 'Daily report to you at (empty = off)', report),
-    el('p', { className: 'hint wide', textContent: `${fixed}The linked number is always an owner.` }));
+  return el('div', { className: 'card' },
+    el('div', { className: 'fields' },
+      el('label', {}, 'Who can command the bot', access),
+      el('label', {}, 'Owner numbers, with country code', owners),
+      el('label', {}, 'Time zone', tz),
+      el('p', { className: 'hint wide', textContent: `${fixed}The linked number is always an owner.` })),
+    el('section', { className: 'gsection' },
+      el('h3', { textContent: 'Bot-wide switches' }),
+      row('reportOn', 'Evening report to me', 'Classes, attendance, top students, what protection caught.', el('label', {}, 'Send at', report)),
+      row('learnStyle', 'Learn my writing style', 'The AI copies how you write from your messages in the groups.'),
+      row('dryRun', 'Test mode', 'Detects and logs everything, but deletes and removes nothing. Good for a first day.'),
+      row('blockAttackers', 'Block attackers', 'Also blocks people who send critical crash messages, on the linked number.')));
 }
 
 async function saveAi(name, value) {
@@ -170,50 +233,70 @@ async function save(id, name, value) {
   }
 }
 
+/** an on/off switch; onChange gets the new value */
+function switchEl(checked, label, onChange) {
+  const box = el('input', { type: 'checkbox', className: 'switch', checked: !!checked, role: 'switch' });
+  box.setAttribute('aria-label', label);
+  box.addEventListener('change', () => onChange(box.checked));
+  return box;
+}
+
+/** one setting's editor */
+function fieldFor(g, name, bounds) {
+  const s = g.settings;
+  const [type, label, placeholder] = FIELDS[name];
+  let input;
+  if (type === 'links') {
+    input = el('select');
+    for (const [v, t] of [['off', 'Allow all links'], ['invites', 'Block invite links and channel promotions'], ['all', 'Block every link']]) {
+      input.append(el('option', { value: v, textContent: t, selected: s.antilink === v }));
+    }
+    input.addEventListener('change', () => save(g.id, name, input.value));
+  } else if (type === 'number') {
+    const [min, max] = bounds[name];
+    input = el('input', { type: 'number', min, max, value: s[name] });
+    input.addEventListener('change', () => save(g.id, name, Number(input.value)));
+  } else if (type === 'time') {
+    input = el('input', { type: 'time', value: s[name] });
+    input.addEventListener('change', () => save(g.id, name, input.value));
+  } else if (type === 'area') {
+    const value = name === 'words' ? s.words.join(', ') : name === 'syllabus' ? s.syllabus.join('\n') : s[name];
+    input = el('textarea', { rows: name === 'syllabus' ? 4 : 2, value, placeholder: placeholder || '' });
+    input.addEventListener('change', () => save(g.id, name, input.value));
+  } else {
+    input = el('input', { value: s[name], placeholder: placeholder || '', maxLength: 200 });
+    input.addEventListener('change', () => save(g.id, name, input.value));
+  }
+  return el('label', { className: type === 'area' ? 'wide' : '' }, label, input);
+}
+
 function groupCard(g, bounds) {
   const s = g.settings;
-  const toggles = el('div', { className: 'toggles' });
-  for (const [name, label] of TOGGLES) {
-    const box = el('input', { type: 'checkbox', checked: s[name] });
-    box.addEventListener('change', () => save(g.id, name, box.checked));
-    toggles.append(el('label', { className: 'check' }, box, label));
-  }
-  const links = el('select');
-  for (const [v, t] of [['off', 'Allow all links'], ['invites', 'Block invite links'], ['all', 'Block every link']]) {
-    links.append(el('option', { value: v, textContent: t, selected: s.antilink === v }));
-  }
-  links.addEventListener('change', () => save(g.id, 'antilink', links.value));
-  const fields = el('div', { className: 'fields' }, el('label', {}, 'Links', links));
-  for (const [name, label] of NUMBERS) {
-    const [min, max] = bounds[name];
-    const input = el('input', { type: 'number', min, max, value: s[name] });
-    input.addEventListener('change', () => save(g.id, name, Number(input.value)));
-    fields.append(el('label', {}, label, input));
-  }
-  for (const [name, label] of [['autoClose', 'Close every day at'], ['autoOpen', 'Open every day at'], ['dailyTime', 'Daily class at'], ['nudgeTime', 'Inactive: check at'], ['removeTime', 'Inactive: remove at']]) {
-    const input = el('input', { type: 'time', value: s[name] });
-    input.addEventListener('change', () => save(g.id, name, input.value));
-    fields.append(el('label', {}, label, input));
-  }
-  const topic = el('input', { value: s.aiTopic, placeholder: 'e.g. JSS2 Mathematics', maxLength: 200 });
-  topic.addEventListener('change', () => save(g.id, 'aiTopic', topic.value));
-  fields.append(el('label', {}, 'AI teacher: subject', topic));
-  const codes = el('input', { value: s.allowedCodes, placeholder: '234, 233', inputMode: 'numeric' });
-  codes.addEventListener('change', () => save(g.id, 'allowedCodes', codes.value));
-  fields.append(el('label', {}, 'Allowed country codes', codes));
-  const rules = el('textarea', { rows: 3, maxLength: 2000, value: s.rules, placeholder: 'Shown with .rules and the welcome message' });
-  rules.addEventListener('change', () => save(g.id, 'rules', rules.value));
-  const words = el('textarea', { rows: 2, value: s.words.join(', '), placeholder: 'Comma separated' });
-  words.addEventListener('change', () => save(g.id, 'words', words.value));
-  const syllabus = el('textarea', { rows: 4, value: s.syllabus.join('\n'), placeholder: 'One topic per line, in teaching order. The daily class goes through them one a day.' });
-  syllabus.addEventListener('change', () => save(g.id, 'syllabus', syllabus.value));
+  const sections = SECTIONS.map(([title, switches, loose = []]) => {
+    const rows = switches.map(([name, label, hint, owned = []]) => {
+      const box = el('div', { className: 'owned' }, ...owned.map((f) => fieldFor(g, f, bounds)));
+      const setOff = (on) => {
+        box.classList.toggle('off', !on);
+        for (const i of box.querySelectorAll('input, select, textarea')) i.disabled = !on;
+      };
+      const sw = switchEl(s[name], label, (on) => {
+        setOff(on);
+        save(g.id, name, on);
+      });
+      setOff(!!s[name]);
+      return el('div', { className: 'setting' },
+        el('label', { className: 'switchrow' }, sw, el('span', {}, el('b', { textContent: label }), hint ? el('small', { textContent: hint }) : '')),
+        owned.length ? box : '');
+    });
+    const extra = loose.length ? el('div', { className: 'owned' }, ...loose.map((f) => fieldFor(g, f, bounds))) : '';
+    return el('section', { className: 'gsection' }, el('h3', { textContent: title }), ...rows, extra);
+  });
 
   const badge = el('span', { className: g.botAdmin ? 'badge ok' : 'badge bad', textContent: g.botAdmin ? 'Bot is admin' : 'Make the bot an admin' });
   const card = el('details', { className: 'card', open: openCards.has(g.id) },
     el('summary', {}, el('b', { textContent: g.name }), el('span', { className: 'hint', textContent: `${g.members} members` }), badge),
     classBlock(g),
-    toggles, fields, el('label', {}, 'Rules', rules), el('label', { className: 'gap' }, 'Banned words', words),
-    el('label', { className: 'gap' }, 'Syllabus for the daily class', syllabus));
+    ...sections);
   card.addEventListener('toggle', () => (card.open ? openCards.add(g.id) : openCards.delete(g.id)));
   return card;
 }
@@ -313,7 +396,7 @@ function render(s) {
 
   renderHealth(s);
 
-  const control = JSON.stringify([s.access, s.owners, s.timezone, s.reportTime]);
+  const control = JSON.stringify([s.access, s.owners, s.timezone, s.reportTime, s.switches]);
   if (s.access && control !== drawnControl) {
     drawnControl = control;
     $('control').replaceChildren(controlCard(s));

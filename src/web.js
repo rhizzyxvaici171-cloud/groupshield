@@ -11,7 +11,7 @@ const { GROUP_DEFAULTS, BOUNDS } = require('./store');
 const { zonedToUtc } = require('./guard');
 const { atRisk } = require('./inactivity');
 
-const GLOBALS = ['access', 'owners', 'timezone', 'reportTime'];
+const GLOBALS = ['access', 'owners', 'timezone', 'reportTime', 'reportOn', 'learnStyle', 'dryRun', 'blockAttackers'];
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const FILES = {
@@ -101,6 +101,12 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhats
       envOwners: config.owners,
       timezone: app.store.state.timezone,
       reportTime: app.store.state.reportTime,
+      switches: {
+        reportOn: app.store.state.reportOn !== false,
+        learnStyle: app.store.state.learnStyle !== false,
+        dryRun: !!config.dryRun,
+        blockAttackers: !!config.blockAttackers
+      },
       stats: app.store.state.stats,
       incidents: app.store.state.incidents.slice(0, 50),
       groups: app.groups.map((g) => {
@@ -228,6 +234,8 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhats
     }
     if (url === '/api/global' && app.store) {
       if (!GLOBALS.includes(body.name) || !app.store.setGlobal(body.name, body.value)) return send(res, 400, { error: 'That value is not allowed.' });
+      // These two take effect at once, without a restart.
+      if (body.name === 'dryRun' || body.name === 'blockAttackers') config[body.name] = body.value;
       return send(res, 200, { ok: true });
     }
     if (url === '/api/group' && app.store) {

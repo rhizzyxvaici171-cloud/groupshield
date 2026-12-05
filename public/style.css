@@ -80,3 +80,22 @@ label .row { align-items: baseline; }
 .hrow { display: grid; grid-template-columns: 1.5rem 11rem 1fr; gap: .5rem; align-items: baseline; font-size: .93rem; }
 .hrow b { color: var(--dim); font-weight: 600; }
 @media (max-width: 40rem) { .hrow { grid-template-columns: 1.5rem 1fr; } .hrow span:last-child { grid-column: 2; } }
+/* sections of switches in a group card */
+.gsection { display: grid; gap: .25rem; margin-top: 1.1rem; }
+.gsection h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 .2rem; }
+.setting { padding: .55rem 0; border-top: 1px solid var(--line); }
+.switchrow { display: flex; gap: .8rem; align-items: flex-start; cursor: pointer; color: var(--ink); }
+.switchrow span { display: grid; gap: .1rem; }
+.switchrow small { color: var(--dim); font-size: .85rem; }
+.owned { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .6rem; margin: .6rem 0 0 3.3rem; transition: opacity .15s; }
+.owned:empty { display: none; }
+.owned .wide { grid-column: 1 / -1; }
+.owned.off { opacity: .45; }
+.gsection > .owned { margin-left: 0; }
+@media (max-width: 40rem) { .owned { margin-left: 0; } }
+/* an on/off switch drawn from a checkbox */
+input.switch { appearance: none; -webkit-appearance: none; flex: none; width: 2.5rem; height: 1.4rem; margin: .05rem 0 0; padding: 0; border-radius: 99px; background: var(--line); border: 0; position: relative; cursor: pointer; transition: background .15s; }
+input.switch::after { content: ''; position: absolute; top: .2rem; left: .2rem; width: 1rem; height: 1rem; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+input.switch:checked { background: var(--accent); }
+input.switch:checked::after { transform: translateX(1.1rem); }
+input:disabled { cursor: not-allowed; }

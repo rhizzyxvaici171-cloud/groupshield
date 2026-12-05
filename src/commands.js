@@ -28,6 +28,12 @@ const SWITCHES = {
   studentclasses: ['studentClasses', 'students may ask for a class'],
   inactivity: ['inactivity', 'nudge, warn and remove silent members'],
   weekly: ['weeklyChampion', 'Sunday: student of the week'],
+  reminders: ['reminders', '"class in 10 minutes" reminders'],
+  dailyclass: ['dailyOn', 'the daily class (keeps its time and syllabus)'],
+  autoschedule: ['autoSchedule', 'daily close/open (keeps its times)'],
+  anonymous: ['anonQuestions', 'anonymous questions from private chats (.anon)'],
+  pictures: ['pictureQuestions', 'students asking about pictures'],
+  studentcommands: ['studentCommands', '.leaderboard, .points and .summary for students'],
   welcome: ['welcome', 'welcome message'],
   goodbye: ['goodbye', 'goodbye message']
 };
@@ -358,6 +364,7 @@ function boardCooldown(x) {
   return false;
 }
 def('leaderboard', 'public', 'Points', 'top students', async (x) => {
+  if (!x.owner && !x.s.studentCommands) return null;
   if (boardCooldown(x)) return null;
   const top = x.store.leaderboard(x.chat, 10);
   if (!top.length) return x.reply('No points yet. Join a class or answer a quiz to get on the board!');
@@ -366,6 +373,7 @@ def('leaderboard', 'public', 'Points', 'top students', async (x) => {
   return x.reply(`🏆 *Leaderboard*\n${lines.join('\n')}`, { mentions: top.map((r) => r.member) });
 }, { aliases: ['top', 'board'] });
 def('points', 'public', 'Points', 'your own points', async (x) => {
+  if (!x.owner && !x.s.studentCommands) return null;
   const me = x.guard.member(x.meta, x.sender).jid;
   const r = x.store.pointsOf(x.chat, me);
   return x.reply(`⭐ ${at(me)}: *${r.points}* points. Quizzes right: ${r.correct} of ${r.quizzes}. Classes: ${r.classes}.`, { mentions: [me] });
@@ -413,7 +421,8 @@ def('anon', 'public', 'AI teacher', 'question - (in private) ask the group anony
   const groups = [];
   for (const [jid, hit] of x.guard.metaCache) {
     const meta = hit && hit.meta;
-    if (!meta || !x.store.settings(jid).ai || !x.store.settings(jid).enabled) continue;
+    const gs = x.store.settings(jid);
+    if (!meta || !gs.ai || !gs.enabled || !gs.anonQuestions) continue;
     if (ids.findParticipant(meta, x.sender)) groups.push({ jid, name: meta.subject || 'a group' });
   }
   if (!groups.length) return x.reply('I could not find a class group of yours where the AI teacher is on.');
@@ -459,6 +468,7 @@ def('resetpoints', 'owner', 'Points', 'clear the points in this group', async (x
 def('summary', 'public', 'AI teacher', 'catch up on the recent discussion', async (x) => {
   const t = x.guard.teacher;
   if (!t || !t.ready || !x.s.ai) return null;
+  if (!x.owner && !x.s.studentCommands) return null;
   if (!x.owner && !t.canSummarize(x.chat)) return x.reply('🤖 I summarized just now. Scroll up, or try again in a few minutes.');
   const text = await t.summary(x.chat).catch(() => null);
   return x.reply(text ? `📝 *Catch-up*\n${text}` : '🤖 There is not much to summarize yet.');
@@ -572,6 +582,24 @@ def('timezone', 'owner', 'Owner', 'Africa/Lagos - for daily open/close', async (
   if (!x.store.setGlobal('timezone', tz)) return x.reply(`Use ${x.p}timezone Africa/Lagos (a name like Europe/London). Now: ${x.store.state.timezone}`);
   return x.reply(`🌍 Time zone set to ${tz}.`);
 }, { group: false });
+
+// Bot-wide switches (owner only). Each keeps its other settings while off.
+const GLOBAL_SWITCHES = {
+  report: ['reportOn', 'your evening report'],
+  learnstyle: ['learnStyle', 'the AI learning your writing style'],
+  testmode: ['dryRun', 'test mode: detect and log, but delete and remove nothing'],
+  blockattackers: ['blockAttackers', 'blocking critical attackers on the linked number']
+};
+for (const [cmd, [key, what]] of Object.entries(GLOBAL_SWITCHES)) {
+  def(cmd, 'owner', 'Owner', `on/off - ${what}`, async (x) => {
+    const now = key === 'dryRun' || key === 'blockAttackers' ? !!x.guard.config[key] : x.store.state[key] !== false;
+    if (x.arg !== 'on' && x.arg !== 'off') return x.reply(`Use ${x.p}${cmd} on or ${x.p}${cmd} off. Now: ${now ? 'on' : 'off'}`);
+    const v = x.arg === 'on';
+    x.store.setGlobal(key, v);
+    if (key === 'dryRun' || key === 'blockAttackers') x.guard.config[key] = v;
+    return x.reply(`${v ? '✅' : '❌'} ${what}: ${x.arg}.`);
+  }, { group: false });
+}
 
 // ------------------------------------------------------------------ dispatch
 

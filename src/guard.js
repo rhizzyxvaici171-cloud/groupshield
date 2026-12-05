@@ -286,7 +286,7 @@ class Guard {
         ['open', 'not_announcement', '☀️ The group is open again.']
       ]) {
         const at = what === 'close' ? s.autoClose : s.autoOpen;
-        if (!at) continue;
+        if (!at || !s.autoSchedule) continue;
         // Fire within 10 minutes of the set time, once a day, even after a restart.
         const late = clock.minutes - toMinutes(at);
         if (late < 0 || late > 10 || !this.store.claimSchedule(jid, what, clock.day)) continue;
@@ -311,7 +311,7 @@ class Guard {
         if (late >= 0 && late <= 60 && this.store.claimSchedule(jid, 'weekly', clock.day)) await this.studentOfTheWeek(jid);
       }
       // 10 minutes before the daily class, a heads-up so people come online.
-      if (s.dailyTime && s.syllabus.length) {
+      if (s.dailyTime && s.dailyOn && s.reminders && s.syllabus.length) {
         const until = toMinutes(s.dailyTime) - clock.minutes;
         if (until > 0 && until <= 10 && this.store.claimSchedule(jid, 'remind', clock.day)) {
           await this.send(jid, `⏰ Class in ${until} minute${until === 1 ? '' : 's'}: *${this.store.peekTopic(jid)}*. Get ready!`);
@@ -319,7 +319,7 @@ class Guard {
       }
       // The daily class: the next topic from the syllabus, at the set time.
       // Up to an hour late still counts, in case the host was restarting.
-      if (s.dailyTime && s.syllabus.length && !this.classroom.active(jid)) {
+      if (s.dailyTime && s.dailyOn && s.syllabus.length && !this.classroom.active(jid)) {
         const late = clock.minutes - toMinutes(s.dailyTime);
         if (late >= 0 && late <= 60 && this.store.claimSchedule(jid, 'lesson', clock.day)) {
           const next = this.store.nextTopic(jid);
@@ -333,7 +333,7 @@ class Guard {
     for (const jid of Object.keys(this.store.state.groups)) {
       for (const cls of this.store.scheduledClasses(jid)) {
         const until = Math.round((cls.at - nowMs) / 60000);
-        if (!cls.reminded && until > 0 && until <= 10) {
+        if (!cls.reminded && until > 0 && until <= 10 && this.store.settings(jid).reminders) {
           this.store.markReminded(jid, cls.id);
           await this.send(jid, `⏰ Class in ${until} minute${until === 1 ? '' : 's'}: *${cls.topic}*. Get ready!`);
         }
@@ -342,7 +342,7 @@ class Guard {
     // ...the owner's evening report...
     this.store.daily(clock.day);
     const rt = this.store.state.reportTime;
-    if (rt && this.store.state.lastReportDay !== clock.day) {
+    if (rt && this.store.state.reportOn !== false && this.store.state.lastReportDay !== clock.day) {
       const late = clock.minutes - toMinutes(rt);
       if (late >= 0 && late <= 60) {
         this.store.state.lastReportDay = clock.day;
@@ -555,7 +555,7 @@ class Guard {
         return this.askAi({ ...c, question: text, quoted: '', auto: true });
       }
       this.teacher.noteLine(chat, owner ? 'Teacher' : 'Student', policy.visibleText(msg.message));
-      if (owner) this.teacher.learnStyle(text);
+      if (owner && this.store.state.learnStyle !== false) this.teacher.learnStyle(text);
     }
     return null;
   }
@@ -627,6 +627,10 @@ class Guard {
     const { msg, chat, sender, meta } = c;
     const t = this.member(meta, sender);
     let image = null;
+    if (c.image && c.s && !c.s.pictureQuestions && !c.owner) {
+      await this.send(chat, '🤖 Picture questions are switched off here. Please type your question.', { quoted: msg });
+      return { ai: 'pictures off' };
+    }
     if (c.image) {
       image = await this.fetchImage(c.image);
       if (!image) {

@@ -322,6 +322,10 @@ async function main() {
   if (stopping) return;
   await storage.init();
   app.store = new Store(storage);
+  // Switches saved from the dashboard win over the hosting settings.
+  for (const key of ['dryRun', 'blockAttackers']) {
+    if (typeof app.store.state[key] === 'boolean') config[key] = app.store.state[key];
+  }
   app.teacher = new Teacher({ config, store: app.store, logger, health: app.health });
   if (app.teacher.ready) logger.info({ ai: app.teacher.status().providers }, 'AI teacher ready');
   process.on('unhandledRejection', (e) => logger.error({ error: String(e?.message || e) }, 'unhandled rejection'));
