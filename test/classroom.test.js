@@ -56,7 +56,7 @@ function setup({ ai = fakeAi([PLAN]), settings = {}, timing = {} } = {}) {
   };
   const config = {
     botName: 'GroupShield', prefix: '.', owners: ['2349999999999'], dryRun: false, thresholds: {},
-    classTiming: { inviteTimeoutMs: 200, partGapMs: 0, quizOpenMs: 40, ...timing }
+    classTiming: { inviteTimeoutMs: 200, partGapMs: 0, quizOpenMs: 300, ...timing }
   };
   const teacher = new Teacher({ config, store, logger: quiet, aiConfig: loadAiConfig({ AI_API_KEY: 'k' }), fetchImpl: ai.fetchImpl });
   const guard = new Guard({ sock, config, store, logger: quiet, commands, teacher, queue: new ActionQueue(quiet, { gapMs: 0 }) });
@@ -93,7 +93,7 @@ test('.teach asks who is online, starts after 3 reactions, and teaches the topic
   await x.react(inviteId, S(3));
   await x.guard.classroom.sessions.get(G)?.done;
   await x.send('A', S(2)); // answers the quiz
-  await wait(80);          // the quiz closes by itself
+  await wait(450);         // the quiz closes by itself
   const all = x.texts.map((t) => t.text).join('\n---\n');
   assert.match(all, /3 people are here \(\+1 point each\)\. Let's learn \*XSS\*/);
   assert.match(all, /Part 1 of 3: What XSS is\*\n\nXSS lets an attacker run script in \*your\* browser/);

@@ -4,6 +4,8 @@ const ids = require('./ids');
 const policy = require('./policy');
 const { analyzeMessage } = require('./detector');
 const { BOUNDS } = require('./store');
+const { atRisk } = require('./inactivity');
+const { findWord } = require('./botwatch');
 
 /**
  * Who may use a command:
@@ -11,7 +13,7 @@ const { BOUNDS } = require('./store');
  *   admin  - the owner, plus group admins when access is set to "admins"
  *   owner  - the owner only, always
  */
-const NUMBERS = { warnlimit: 'warnLimit', floodcount: 'floodCount', floodseconds: 'floodSeconds', raidjoins: 'raidJoins', lockminutes: 'lockMinutes' };
+const NUMBERS = { warnlimit: 'warnLimit', floodcount: 'floodCount', floodseconds: 'floodSeconds', raidjoins: 'raidJoins', lockminutes: 'lockMinutes', inactivedays: 'inactiveDays' };
 const SWITCHES = {
   shield: ['enabled', 'all protection in this group'],
   antibug: ['antibug', 'crash/bug messages'],
@@ -24,6 +26,8 @@ const SWITCHES = {
   ai: ['ai', 'AI teacher answers questions'],
   autoanswer: ['aiAuto', 'answer any question, no tag needed'],
   studentclasses: ['studentClasses', 'students may ask for a class'],
+  inactivity: ['inactivity', 'nudge, warn and remove silent members'],
+  weekly: ['weeklyChampion', 'Sunday: student of the week'],
   welcome: ['welcome', 'welcome message'],
   goodbye: ['goodbye', 'goodbye message']
 };
@@ -372,6 +376,82 @@ def('attendance', 'admin', 'Points', 'who came to recent classes', async (x) => 
   const lines = log.map((c) => `📘 *${c.topic}* (${new Date(c.at).toDateString()}): ${c.attendees.length} present${c.attendees.length ? `\n${c.attendees.slice(0, 30).map(at).join(' ')}` : ''}`);
   return x.reply(`🧾 *Attendance*\n\n${lines.join('\n\n')}`, { mentions: [...new Set(log.flatMap((c) => c.attendees.slice(0, 30)))] });
 });
+// ------------------------------------------------------------------ inactive members
+
+for (const [name, key, what] of [['nudgetime', 'nudgeTime', 'daily check (reminders and warnings)'], ['removetime', 'removeTime', 'removal of warned members']]) {
+  def(name, 'admin', 'Members', `16:00 - time of the ${what}`, async (x) => {
+    if (!x.store.set(x.chat, key, x.arg)) return x.reply(`Use ${x.p}${name} 16:00 (24-hour time). Now: ${x.s[key]}`);
+    return x.reply(`⏰ ${name === 'removetime' ? 'Warned members who stay silent are removed' : 'Inactive members are checked'} every day at ${x.arg} (${x.store.state.timezone}).`);
+  });
+}
+def('atrisk', 'admin', 'Members', 'who has been reminded or warned', async (x) => {
+  const r = atRisk(x.store, x.chat);
+  if (!r.nudged.length && !r.warned.length) {
+    return x.reply(x.s.inactivity ? '✅ Nobody is at risk right now.' : `Inactivity checks are off. Turn them on with ${x.p}inactivity on`);
+  }
+  const tz = x.store.state.timezone || 'UTC';
+  const lines = ['😴 *Inactive members*'];
+  if (r.warned.length) lines.push('', `⚠️ Warned (${r.warned.length}):`, ...r.warned.map((w) => `${at(w.member)} - removal ${new Date(w.removeAt).toLocaleString('en-GB', { timeZone: tz, weekday: 'short', hour: '2-digit', minute: '2-digit' })}`));
+  if (r.nudged.length) lines.push('', `📣 Reminded (${r.nudged.length}):`, r.nudged.map(at).join(' '));
+  lines.push('', `${x.p}spare @person cancels it for someone.`);
+  return x.reply(lines.join('\n'), { mentions: [...r.nudged, ...r.warned.map((w) => w.member)] });
+});
+memberCommand('spare', 'cancel the reminder or warning for someone', async (x, t, name, tag) => {
+  for (const i of t.ids) x.store.touch(x.chat, i);
+  x.store.touch(x.chat, t.jid);
+  return x.reply(`🕊️ ${name} is safe. Their inactivity count starts again today.`, tag);
+});
+
+// ------------------------------------------------------------------ anonymous questions
+
+const anonLast = new Map();
+def('anon', 'public', 'AI teacher', 'question - (in private) ask the group anonymously', async (x) => {
+  if (x.group) {
+    await x.guard.deleteForEveryone(x.chat, x.msg.key);
+    return x.guard.send(x.sender[0], `🤫 To ask anonymously, send it to me here in private: ${x.p}anon your question`);
+  }
+  const groups = [];
+  for (const [jid, hit] of x.guard.metaCache) {
+    const meta = hit && hit.meta;
+    if (!meta || !x.store.settings(jid).ai || !x.store.settings(jid).enabled) continue;
+    if (ids.findParticipant(meta, x.sender)) groups.push({ jid, name: meta.subject || 'a group' });
+  }
+  if (!groups.length) return x.reply('I could not find a class group of yours where the AI teacher is on.');
+  let pick = groups[0];
+  let question = x.rest;
+  if (groups.length > 1) {
+    const n = Number(x.args[0]);
+    if (!Number.isInteger(n) || n < 1 || n > groups.length) {
+      return x.reply(`Which group? Start with its number:\n${groups.map((g, i) => `${i + 1}. ${g.name}`).join('\n')}\n\nExample: ${x.p}anon 1 your question`);
+    }
+    pick = groups[n - 1];
+    question = x.args.slice(1).join(' ');
+  }
+  if (question.length < 5) return x.reply(`Write your question after ${x.p}anon`);
+  if (Date.now() - (anonLast.get(x.sender[0]) || 0) < 5 * 60000) return x.reply('One anonymous question every 5 minutes, please.');
+  // The same checks as the group: no payloads, links or banned words get through anonymously.
+  const ps = x.store.settings(pick.jid);
+  if (analyzeMessage({ conversation: question }).flagged || policy.hasLink({ conversation: question }, ps.antilink) || findWord(question.toLowerCase(), ps.antiword ? ps.words : [])) {
+    return x.reply('That question cannot be posted. Please rephrase it.');
+  }
+  anonLast.set(x.sender[0], Date.now());
+  await x.guard.send(pick.jid, `🙋 *Anonymous question*\n${question.slice(0, 1000)}`);
+  await x.reply(`✅ Posted in ${pick.name} without your name. The answer will appear there.`);
+  // The real sender counts for limits, but is never shown or quoted.
+  return x.guard.askAi({ msg: { key: { remoteJid: pick.jid, id: 'anon' }, pushName: 'a student', message: {} }, chat: pick.jid, sender: x.sender, meta: null, question, quoted: '', noQuote: true });
+}, { group: false });
+
+def('savenote', 'owner', 'AI teacher', 'reply to a message to add it to the course notes', async (x) => {
+  const q = policy.contextInfo(x.msg.message).quotedMessage;
+  const text = q ? policy.visibleText(q).replace(/^🤖\s*/, '').trim() : '';
+  if (!text) return x.reply(`Reply to a message with ${x.p}savenote`);
+  const now = (x.store.state.ai && x.store.state.ai.notes) || '';
+  const next = `${now}\n${text}`.trim();
+  if (next.length > 30000) return x.reply('The notes are full (30,000 characters). Remove some on the dashboard.');
+  x.store.setAi('notes', next);
+  return x.reply(`📒 Saved to the course notes (${next.length.toLocaleString()} of 30,000 characters). The AI will use it from now on.`);
+}, { group: false });
+
 def('resetpoints', 'owner', 'Points', 'clear the points in this group', async (x) => {
   x.store.resetPoints(x.chat);
   return x.reply('🧹 Points cleared. A fresh start!');

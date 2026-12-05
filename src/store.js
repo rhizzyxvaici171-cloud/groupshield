@@ -19,6 +19,11 @@ const GROUP_DEFAULTS = {
   aiAuto: false,
   studentClasses: true,
   classMin: 3,
+  inactivity: false,     // nudge, warn and remove silent members
+  inactiveDays: 3,       // days of silence before each step
+  nudgeTime: '09:00',    // daily check: nudges and warnings
+  removeTime: '16:00',   // warned members who stayed silent are removed
+  weeklyChampion: true,  // Sunday: student of the week
   dailyTime: '',
   syllabus: [],
   rules: '',
@@ -36,7 +41,7 @@ const GROUP_DEFAULTS = {
 
 const BOUNDS = {
   warnLimit: [1, 10], floodCount: [4, 50], floodSeconds: [3, 60],
-  raidJoins: [3, 100], raidSeconds: [10, 600], lockMinutes: [1, 1440], classMin: [1, 50]
+  raidJoins: [3, 100], raidSeconds: [10, 600], lockMinutes: [1, 1440], classMin: [1, 50], inactiveDays: [1, 30]
 };
 
 const STRIKE_KINDS = ['rule', 'cmd'];
@@ -76,6 +81,7 @@ function cleanSetting(name, value) {
     return list.map((t) => String(t).trim().slice(0, 120)).filter((t) => t.length >= 2).slice(0, 100);
   }
   if (name === 'autoClose' || name === 'autoOpen' || name === 'dailyTime') return value === '' || TIME.test(value) ? value : undefined;
+  if (name === 'nudgeTime' || name === 'removeTime') return TIME.test(value) ? value : undefined;
   if (Object.hasOwn(BOUNDS, name)) {
     const n = Number(value);
     const [lo, hi] = BOUNDS[name];
@@ -274,12 +280,70 @@ class Store {
     const a = (g.activity[id] ||= { n: 0, last: 0 });
     a.n++;
     a.last = Date.now();
+    this.clearInactive(jid, id);
     const keys = Object.keys(g.activity);
     if (keys.length > 3000) {
       keys.sort((x, y) => g.activity[x].last - g.activity[y].last);
       for (const k of keys.slice(0, 500)) delete g.activity[k];
     }
     this.save();
+  }
+
+  /** a sign of life that is not a message (a reaction): resets inactivity, not the message count */
+  touch(jid, id) {
+    const g = this._group(jid);
+    const a = (g.activity[id] ||= { n: 0, last: 0 });
+    a.last = Date.now();
+    this.clearInactive(jid, id);
+    this.save();
+  }
+
+  // ---- inactivity: nudged, then warned, then removed ----
+  inactiveState(jid) {
+    const g = this._group(jid);
+    g.inactive ||= {};
+    g.joined ||= {};
+    return g;
+  }
+
+  setInactive(jid, id, entry) {
+    this.inactiveState(jid).inactive[id] = entry;
+    this.save(true);
+  }
+
+  clearInactive(jid, id) {
+    const g = this.state.groups[jid];
+    if (g && g.inactive && g.inactive[id]) {
+      delete g.inactive[id];
+      this.save(true);
+    }
+  }
+
+  joined(jid, id, at = Date.now()) {
+    const g = this.inactiveState(jid);
+    g.joined[id] = at;
+    delete g.inactive[id];
+    const keys = Object.keys(g.joined);
+    if (keys.length > 3000) for (const k of keys.slice(0, 500)) delete g.joined[k];
+    this.save();
+  }
+
+  /** when we last saw this member: a message, a reaction, joining, or tracking start */
+  lastSeen(jid, id) {
+    const g = this._group(jid);
+    return Math.max((g.activity[id] || {}).last || 0, (g.joined || {})[id] || 0, Date.parse(g.since) || 0);
+  }
+
+  // ---- weekly points, for the student of the week ----
+  weekly(jid) {
+    const g = this._group(jid);
+    g.week ||= {};
+    return g.week;
+  }
+
+  resetWeekly(jid) {
+    this._group(jid).week = {};
+    this.save(true);
   }
 
   activity(jid) {
@@ -341,6 +405,10 @@ class Store {
     g.points ||= {};
     const r = (g.points[member] ||= { points: 0, quizzes: 0, correct: 0, classes: 0 });
     for (const k of Object.keys(r)) r[k] += add[k] || 0;
+    if (add.points) {
+      g.week ||= {};
+      g.week[member] = (g.week[member] || 0) + add.points;
+    }
     this.save();
     return r;
   }

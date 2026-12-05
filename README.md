@@ -72,6 +72,21 @@ Every answer starts with 🤖, and the AI never claims to be you, so students al
 - **`.summary`** gives latecomers a short catch-up of the recent discussion (everyone, once per 10 minutes).
 - **Reminders.** "Class in 10 minutes" before every scheduled and daily class.
 - **Your evening report.** At 21:00 (change it under **Control**, or leave it empty to turn it off) you get a private message with the day's classes and attendance, AI answers used, top students, what protection caught, and connection health.
+- **Anonymous questions.** Shy students message the bot privately: `.anon how do hackers crack passwords?`. It is posted in their class group as *Anonymous question*, without a name, and the AI answers it there. The usual checks apply (no links, payloads or banned words), and it is limited to one every 5 minutes.
+- **Student of the week.** Every Sunday at 18:00 the top scorer of the week is announced with the runners-up, then the weekly count starts again. All-time points stay. `.weekly off` turns it off.
+- **`.savenote`.** Reply to any good explanation (yours or the AI's) with `.savenote` and it is added to your course notes.
+
+### Inactive members
+
+Switch it on per group with `.inactivity on` (or on the dashboard). Every morning at 09:00 the bot checks who has gone quiet:
+
+1. **Silent for 3 days:** tagged with a friendly *"We haven't heard from you… Sit up!"*
+2. **Still silent 3 days after that:** warned that they *will be removed today at 16:00* unless they send a message or react before then.
+3. **Still silent at 16:00:** removed, and the group is told who was removed.
+
+Any message or reaction, at any step, starts them over. Admins, owners, trusted members and the bot are never touched. New members get the full 3 days from the day they join, and the bot only counts days it has been watching the group. At most 20 people are removed a day, as a safety limit. The bot must be an admin to remove anyone; if it is not, it still reminds and warns, and tells you.
+
+Change the steps with `.set inactivedays 3`, `.nudgetime 09:00` and `.removetime 16:00`. `.atrisk` shows who has been reminded or warned, and `.spare @person` cancels it for someone.
 
 **Limits that keep it free:** one question every 15 seconds per student, 25 per student a day, 400 per group a day, and 800 in total a day (`AI_DAILY_LIMIT`). Free plans can change, so check the providers' pages.
 
@@ -133,10 +148,10 @@ Send `.menu` in a group for the full list. Reply to a person, tag them or add th
 |---|---|
 | General | `.menu` `.ping` `.uptime` `.rules` |
 | Protection | `.status` `.shield` `.antibug` `.antispam` `.antiraid` `.antitag` `.antibot` `.antiword` `.antifake` (each `on`/`off`), `.antilink off/invites/all`, `.addword` `.delword` `.words`, `.allowcc 234,233`, `.set warnlimit 3`, `.scan` |
-| Members | `.kick` `.ban` `.unban` `.warn` `.unwarn` `.warnings` `.mute 30` `.unmute` `.promote` `.demote` `.add` `.del` |
+| Members | `.kick` `.ban` `.unban` `.warn` `.unwarn` `.warnings` `.mute 30` `.unmute` `.promote` `.demote` `.add` `.del`, inactive members: `.inactivity on/off` `.atrisk` `.spare` `.nudgetime` `.removetime` |
 | Group | `.lock`/`.close` `.unlock`/`.open` `.autoclose 22:00` `.autoopen 06:00` `.tagall` `.hidetag` `.admins` `.groupinfo` `.link` `.resetlink` `.setname` `.setdesc` `.setrules` `.welcome` `.goodbye` `.requests` `.approve` `.reject` `.active` `.inactive` `.poll Q \| A \| B` |
-| AI teacher | `.ask` (everyone) `.ai on/off` `.autoanswer on/off` `.topic` `.teach topic` `.start` `.endclass` `.classsize 3` `.daily 18:00` `.syllabus a; b; c` `.studentclasses on/off` `.lesson topic` `.quiz topic` `.reveal` `.summary` (everyone), and owner-only `.myname` `.persona` `.note` `.notes` `.clearnotes` `.forgetstyle` |
-| Points | `.leaderboard` `.points` (everyone) `.attendance` `.resetpoints` |
+| AI teacher | `.ask` (everyone) `.ai on/off` `.autoanswer on/off` `.topic` `.teach topic` `.start` `.endclass` `.classsize 3` `.daily 18:00` `.syllabus a; b; c` `.studentclasses on/off` `.lesson topic` `.quiz topic` `.reveal` `.summary` and `.anon` (everyone), and owner-only `.savenote` `.myname` `.persona` `.note` `.notes` `.clearnotes` `.forgetstyle` |
+| Points | `.leaderboard` `.points` (everyone) `.attendance` `.resetpoints` `.weekly on/off` |
 | Owner | `.access owner/admins` `.addowner` `.delowner` `.owners` `.trust` `.untrust` `.trusted` `.timezone Africa/Lagos` |
 
 ## Settings
@@ -178,7 +193,7 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 109 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 117 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
 

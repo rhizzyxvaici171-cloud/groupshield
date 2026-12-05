@@ -6,6 +6,7 @@ const ids = require('./ids');
 const policy = require('./policy');
 const { BotWatch, looksLikeCommand, findWord } = require('./botwatch');
 const { Classroom, teachRequest } = require('./classroom');
+const { morningCheck, removeWarned, DAY } = require('./inactivity');
 
 const RANK = { none: 0, low: 1, medium: 2, high: 3, critical: 4 };
 const FRESH_SECONDS = 120;
@@ -56,9 +57,13 @@ class ActionQueue {
 /** local date and HH:MM in a time zone */
 function localClock(timeZone, now = new Date()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short'
   }).formatToParts(now).map((p) => [p.type, p.value]));
-  return { day: `${parts.year}-${parts.month}-${parts.day}`, minutes: Number(parts.hour) * 60 + Number(parts.minute) };
+  return {
+    day: `${parts.year}-${parts.month}-${parts.day}`,
+    minutes: Number(parts.hour) * 60 + Number(parts.minute),
+    weekday: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.weekday) // 0 = Sunday
+  };
 }
 
 const toMinutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
@@ -287,6 +292,24 @@ class Guard {
         if (late < 0 || late > 10 || !this.store.claimSchedule(jid, what, clock.day)) continue;
         if (await this.queue.run(`auto${what}`, () => this.sock.groupSettingUpdate(jid, setting))) await this.send(jid, text);
       }
+      // Inactive members: the morning check, then removals at the set time.
+      if (s.inactivity && s.enabled) {
+        const lateCheck = clock.minutes - toMinutes(s.nudgeTime);
+        if (lateCheck >= 0 && lateCheck <= 60 && this.store.claimSchedule(jid, 'inactivity', clock.day)) {
+          let removeAt = zonedToUtc(`${clock.day}T${s.removeTime}`, this.store.state.timezone || 'UTC');
+          if (removeAt <= now.getTime()) removeAt += DAY; // removal time already passed today: tomorrow
+          await morningCheck(this, jid, { now: now.getTime(), removeAt });
+        }
+        const lateRemove = clock.minutes - toMinutes(s.removeTime);
+        if (lateRemove >= 0 && lateRemove <= 60 && this.store.claimSchedule(jid, 'inactivityRemove', clock.day)) {
+          await removeWarned(this, jid, { now: now.getTime() });
+        }
+      }
+      // Sunday evening: the student of the week.
+      if (s.weeklyChampion && clock.weekday === 0) {
+        const late = clock.minutes - 18 * 60;
+        if (late >= 0 && late <= 60 && this.store.claimSchedule(jid, 'weekly', clock.day)) await this.studentOfTheWeek(jid);
+      }
       // 10 minutes before the daily class, a heads-up so people come online.
       if (s.dailyTime && s.syllabus.length) {
         const until = toMinutes(s.dailyTime) - clock.minutes;
@@ -339,6 +362,23 @@ class Guard {
       this.store.removeClass(jid, cls.id);
       await this.startClass(jid, cls.topic, { by: 'scheduled', wait: cls.wait });
     }
+  }
+
+  /** Sunday: announce the week's top scorer, then start a new week */
+  async studentOfTheWeek(jid) {
+    const week = Object.entries(this.store.weekly(jid)).filter(([, p]) => p > 0).sort((a, b) => b[1] - a[1]);
+    if (!week.length) return null;
+    const [first, ...rest] = week;
+    const tag = (j) => `@${j.split('@')[0]}`;
+    const lines = [
+      '🏆 *Student of the week*',
+      `\n${tag(first[0])} with *${first[1]} points* this week! 🎉`,
+      rest.length ? `\nRunners-up: ${rest.slice(0, 2).map(([m, p], i) => `${['🥈', '🥉'][i]} ${tag(m)} (${p})`).join('  ')}` : '',
+      '\nA new week starts now. Join classes and answer quizzes to win next Sunday!'
+    ].filter(Boolean);
+    await this.send(jid, lines.join('\n'), { mentions: week.slice(0, 3).map(([m]) => m) });
+    this.store.resetWeekly(jid);
+    return first[0];
   }
 
   /** the owner's evening report, as lines of text */
@@ -394,6 +434,11 @@ class Guard {
         if (!ids.isGroup(group) || !r.reaction) continue;
         const by = r.reaction.key || {};
         const reactor = by.fromMe ? ids.selfIds(this.sock)[0] : ids.normalize(by.participant || by.remoteJid);
+        // A reaction is a sign of life: it resets inactivity like a message.
+        if (!by.fromMe && reactor && r.reaction.text) {
+          const meta = await this.meta(group);
+          this.store.touch(group, this.member(meta, [reactor]).jid);
+        }
         await this.classroom.onReaction(group, r.key.id, reactor, r.reaction.text || '');
       } catch (e) {
         this.logger.warn({ error: e.message }, 'reaction check failed');
@@ -597,7 +642,7 @@ class Guard {
     this.teacher.noteLine(chat, 'Student', c.question);
     if (!res.limited) this.teacher.noteLine(chat, 'Assistant', res.text);
     await this.send(chat, `🤖 ${res.text}`, {
-      quoted: msg,
+      quoted: c.noQuote ? undefined : msg,
       onSent: (id) => this.markAiAnswer(id)
     });
     return { ai: res.limited ? 'limited' : 'answered' };
@@ -751,6 +796,7 @@ class Guard {
       if (!people.length) return;
 
       if (u.action === 'remove') {
+        for (const p of people) for (const i of ids.participantIds(p)) this.store.clearInactive(u.id, i);
         if (s.goodbye && people.length <= 5) {
           const gone = people.map((p) => ids.participantIds(p)[0]);
           await this.send(u.id, `👋 Goodbye ${gone.map((j) => `@${j.split('@')[0]}`).join(' ')}`, { mentions: gone });
@@ -764,6 +810,7 @@ class Guard {
       const welcome = [];
       for (const p of people) {
         const t = this.member(meta, ids.participantIds(p));
+        this.store.joined(u.id, t.jid); // new members get the full grace period
         let why = null;
         if (this.store.isBanned(u.id, t.all)) why = 'banned member rejoined';
         else if (this.fakeNumber(s, t.all)) why = 'number from a country not allowed here';

@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const QRCode = require('qrcode');
 const { GROUP_DEFAULTS, BOUNDS } = require('./store');
 const { zonedToUtc } = require('./guard');
+const { atRisk } = require('./inactivity');
 
 const GLOBALS = ['access', 'owners', 'timezone', 'reportTime'];
 
@@ -109,6 +110,10 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhats
           settings: app.store.settings(g.id),
           classes: app.store.scheduledClasses(g.id).map((c) => ({ id: c.id, topic: c.topic, label: c.label, at: c.at, wait: c.wait })),
           top: app.store.leaderboard(g.id, 3).map((r) => ({ member: r.member.split('@')[0], points: r.points })),
+          atRisk: (() => {
+            const r = atRisk(app.store, g.id);
+            return { nudged: r.nudged.length, warned: r.warned.length };
+          })(),
           liveClass: live ? { topic: live.topic, stage: live.stage, reacted: live.reactors.size, needed: live.needed } : null
         };
       }),

@@ -11,11 +11,12 @@ const TOGGLES = [
   ['enabled', 'Protection on'], ['antibug', 'Bug messages'], ['antispam', 'Spam and floods'],
   ['antiraid', 'Raids'], ['antitag', 'Status tags'], ['antibot', 'Other bots'],
   ['antiword', 'Banned words'], ['antifake', 'Foreign numbers'], ['ai', 'AI teacher'], ['aiAuto', 'AI answers questions automatically'],
-  ['studentClasses', 'Students can ask for a class'], ['welcome', 'Welcome message'], ['goodbye', 'Goodbye message']
+  ['studentClasses', 'Students can ask for a class'], ['inactivity', 'Remind, warn and remove inactive members'],
+  ['weeklyChampion', 'Student of the week (Sundays)'], ['welcome', 'Welcome message'], ['goodbye', 'Goodbye message']
 ];
 const NUMBERS = [
   ['warnLimit', 'Warnings before removal'], ['floodCount', 'Flood: messages'], ['floodSeconds', 'Flood: seconds'],
-  ['raidJoins', 'Raid: joins per minute'], ['lockMinutes', 'Lockdown minutes'], ['classMin', 'Class: reactions to start']
+  ['raidJoins', 'Raid: joins per minute'], ['lockMinutes', 'Lockdown minutes'], ['classMin', 'Class: reactions to start'], ['inactiveDays', 'Inactive: days per step']
 ];
 const STATUS = {
   starting: 'Starting', scan: 'Not linked', connecting: 'Connecting', connected: 'Protecting',
@@ -189,7 +190,7 @@ function groupCard(g, bounds) {
     input.addEventListener('change', () => save(g.id, name, Number(input.value)));
     fields.append(el('label', {}, label, input));
   }
-  for (const [name, label] of [['autoClose', 'Close every day at'], ['autoOpen', 'Open every day at'], ['dailyTime', 'Daily class at']]) {
+  for (const [name, label] of [['autoClose', 'Close every day at'], ['autoOpen', 'Open every day at'], ['dailyTime', 'Daily class at'], ['nudgeTime', 'Inactive: check at'], ['removeTime', 'Inactive: remove at']]) {
     const input = el('input', { type: 'time', value: s[name] });
     input.addEventListener('change', () => save(g.id, name, input.value));
     fields.append(el('label', {}, label, input));
@@ -274,6 +275,9 @@ function fillClasses(g) {
     rows.push(el('div', { className: 'classrow' }, el('span', { textContent: `🗓️ ${c.label}: ${c.topic}${c.wait ? '' : ' (starts at once)'}` }), cancel));
   }
   if (!rows.length) rows.push(el('p', { className: 'hint', textContent: 'No classes scheduled.' }));
+  if (g.atRisk && (g.atRisk.nudged || g.atRisk.warned)) {
+    rows.push(el('p', { className: 'hint', textContent: `😴 Inactive: ${g.atRisk.nudged} reminded, ${g.atRisk.warned} warned (removed at ${g.settings.removeTime}). Send .atrisk in the group for names.` }));
+  }
   if (g.top && g.top.length) {
     rows.push(el('p', { className: 'hint', textContent: `🏆 ${g.top.map((r, i) => `${['🥇', '🥈', '🥉'][i]} +${r.member} (${r.points})`).join('   ')}` }));
   }
