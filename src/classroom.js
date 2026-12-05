@@ -20,13 +20,6 @@ const DEFAULTS = {
 };
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
-/** a timer that does not keep the process alive on its own (the web server does) */
-function later(fn, ms) {
-  const t = setTimeout(fn, ms);
-  if (t.unref) t.unref();
-  return t;
-}
-
 // "teach us XSS", "can you explain SQL injection", "give us a class on Linux"
 const TEACH = /^(?:please\s+|pls\s+|abeg\s+)?(?:can|could|would)?\s*(?:you\s+)?(?:please\s+)?(?:teach|explain|give\s+(?:us|me)\s+(?:a\s+)?(?:class|lesson)\s+(?:on|about)|start\s+(?:a\s+)?(?:class|lesson)\s+(?:on|about))\s+(?:us|me|the\s+class)?\s*(?:about|on)?\s*(.{2,120}?)[\s?.!]*$/i;
 
@@ -77,7 +70,7 @@ class Classroom {
       `Who is online? *React to this message* (👍 or any emoji).`,
       `I'll start when ${needed} ${needed === 1 ? 'person reacts' : 'people react'}.`
     ].join('\n'), { quoted, onSent: (id) => { session.inviteId = id; } });
-    session.timers.push(later(() => this.expire(group, session), this.t.inviteTimeoutMs));
+    session.timers.push(setTimeout(() => this.expire(group, session), this.t.inviteTimeoutMs));
     return { ok: true };
   }
 
@@ -146,7 +139,7 @@ class Classroom {
           this.guard.logger.warn({ error: e.message }, 'class step failed');
         }
         i++;
-        if (i < steps.length) session.timers.push(later(next, this.t.partGapMs));
+        if (i < steps.length) session.timers.push(setTimeout(next, this.t.partGapMs));
         else resolve();
       };
       next();
@@ -169,7 +162,7 @@ class Classroom {
     await this.guard.send(group, `🧠 *${label}:* ${q.question}\n\n${letters}\n\n_Reply with the letter. You have ${minutes} minute${minutes === 1 ? '' : 's'}. Points for correct answers, extra for the fastest!_`, {
       onSent: (id) => { quiz.id = id; }
     });
-    quiz.timer = later(() => this.reveal(group).catch(() => {}), this.t.quizOpenMs);
+    quiz.timer = setTimeout(() => this.reveal(group).catch(() => {}), this.t.quizOpenMs);
     return quiz;
   }
 

@@ -68,6 +68,7 @@ test('daily class and reminders off: nothing happens, but the time and syllabus 
   assert.equal(x.texts.length, 0, 'no reminder');
   await x.guard.runSchedules(new Date('2027-01-05T18:05:00Z'));
   assert.match(x.texts[0].text, /Topic: \*Linux/);
+  x.guard.classroom.end(G); // do not leave its 20-minute timer running
 });
 
 test('daily close/open off keeps the times', async () => {
