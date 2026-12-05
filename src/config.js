@@ -47,10 +47,13 @@ function loadConfig(env = process.env) {
     port: Number(env.PORT) || 3000,
     host: env.HOST || (env.RENDER ? '0.0.0.0' : '127.0.0.1'),
     logLevel: env.LOG_LEVEL || 'info',
+    // WhatsApp library messages in the logs: 'error' by default, 'warn' to dig deeper.
+    baileysLogLevel: env.BAILEYS_LOG_LEVEL || 'error',
     dryRun: yes(env.DRY_RUN),
     blockAttackers: yes(env.BLOCK_ATTACKERS),
     // Free databases bill awake time, so a remote one is written in batches.
-    flushSeconds: Number(env.FLUSH_SECONDS) || (env.DATABASE_URL ? 900 : 5),
+    // Encryption keys that must not be lost are saved within seconds anyway.
+    flushSeconds: Number(env.FLUSH_SECONDS) || (env.DATABASE_URL ? 60 : 5),
     // On Render the old copy runs on for about a minute after a deploy.
     startDelaySeconds: Number(env.START_DELAY_SECONDS ?? (env.RENDER ? 90 : 0)) || 0,
     // Render sets RENDER_EXTERNAL_URL; KEEP_AWAKE=0 turns the self-visit off.

@@ -50,15 +50,19 @@ test('a scheduled class waits for its time, then switches the AI on and asks who
   const at = zonedToUtc('2026-12-04T18:00', 'Africa/Lagos');
   store.addClass(G, { topic: 'SQL injection', at, label: '2026-12-04 18:00 (Africa/Lagos)' });
   assert.equal(store.settings(G).ai, false);
-  await guard.runSchedules(new Date(at - 60000));
+  await guard.runSchedules(new Date(at - 30 * 60000));
   assert.equal(texts.length, 0, 'not yet');
+  await guard.runSchedules(new Date(at - 5 * 60000));
+  await guard.runSchedules(new Date(at - 4 * 60000));
+  assert.equal(texts.length, 1, 'one reminder');
+  assert.match(texts[0].text, /Class in 5 minutes: \*SQL injection\*/);
   await guard.runSchedules(new Date(at + 5 * 60000));
-  assert.match(texts[0].text, /Class time!\*\nTopic: \*SQL injection\*/);
+  assert.match(texts[1].text, /Class time!\*\nTopic: \*SQL injection\*/);
   assert.equal(store.settings(G).ai, true, 'AI teacher switched on');
   assert.equal(store.settings(G).aiAuto, true, 'auto-answer switched on');
   assert.equal(store.scheduledClasses(G).length, 0, 'runs once');
   await guard.runSchedules(new Date(at + 6 * 60000));
-  assert.equal(texts.length, 1);
+  assert.equal(texts.length, 2, 'the reminder and the class, nothing more');
 });
 
 test('"start at once" skips the online check', async () => {

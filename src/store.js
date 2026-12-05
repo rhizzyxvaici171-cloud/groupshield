@@ -89,6 +89,7 @@ function cleanSetting(name, value) {
 function cleanGlobal(name, value) {
   if (name === 'access') return ['owner', 'admins'].includes(value) ? value : undefined;
   if (name === 'timezone') return validTimezone(value) ? value : undefined;
+  if (name === 'reportTime') return value === '' || TIME.test(value) ? value : undefined;
   if (name === 'owners') {
     const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,]+/) : null;
     if (!list) return undefined;
@@ -111,6 +112,7 @@ class Store {
     this.state.owners ||= [];
     this.state.access ||= 'owner';
     this.state.timezone ||= 'UTC';
+    if (this.state.reportTime === undefined) this.state.reportTime = '21:00'; // owner's evening report
     this.state.groups ||= {};
     this.state.incidents ||= [];
     this.state.stats ||= { scanned: 0, bugs: 0, deleted: 0, warned: 0, kicked: 0, raids: 0, bots: 0, since: new Date().toISOString() };
@@ -330,6 +332,74 @@ class Store {
     g.syllabusNext = i + 1;
     this.save(true);
     return { topic: list[i], number: i + 1, of: list.length };
+  }
+
+  // ---- points, attendance and class history ----
+  /** add to a student's record: { points, quizzes, correct, classes } */
+  addPoints(jid, member, add) {
+    const g = this._group(jid);
+    g.points ||= {};
+    const r = (g.points[member] ||= { points: 0, quizzes: 0, correct: 0, classes: 0 });
+    for (const k of Object.keys(r)) r[k] += add[k] || 0;
+    this.save();
+    return r;
+  }
+
+  pointsOf(jid, member) {
+    const g = this.state.groups[jid];
+    return (g && g.points && g.points[member]) || { points: 0, quizzes: 0, correct: 0, classes: 0 };
+  }
+
+  leaderboard(jid, n = 10) {
+    const g = this.state.groups[jid];
+    return Object.entries((g && g.points) || {})
+      .filter(([, r]) => r.points > 0)
+      .sort((a, b) => b[1].points - a[1].points || b[1].correct - a[1].correct)
+      .slice(0, n)
+      .map(([member, r]) => ({ member, ...r }));
+  }
+
+  resetPoints(jid) {
+    this._group(jid).points = {};
+    this.save(true);
+  }
+
+  logClass(jid, entry) {
+    const g = this._group(jid);
+    g.classLog = [{ at: Date.now(), ...entry }, ...(g.classLog || [])].slice(0, 50);
+    this.save(true);
+  }
+
+  classLog(jid) {
+    const g = this.state.groups[jid];
+    return (g && g.classLog) || [];
+  }
+
+  /** the next syllabus topic, without moving on */
+  peekTopic(jid) {
+    const list = this.settings(jid).syllabus;
+    if (!list.length) return null;
+    const g = this.state.groups[jid] || {};
+    return list[(g.syllabusNext || 0) % list.length];
+  }
+
+  markReminded(jid, id) {
+    const g = this.state.groups[jid];
+    const cls = g && (g.classes || []).find((c) => c.id === id);
+    if (cls) {
+      cls.reminded = true;
+      this.save(true);
+    }
+  }
+
+  /** today's starting counters, for the owner's evening report */
+  daily(day) {
+    const d = this.state.daily;
+    if (!d || d.day !== day) {
+      this.state.daily = { day, base: { ...this.state.stats } };
+      this.save();
+    }
+    return this.state.daily;
   }
 
   // ---- one-off classes scheduled from the dashboard ----

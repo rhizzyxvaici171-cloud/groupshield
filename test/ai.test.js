@@ -189,14 +189,27 @@ test('the owner sets name, persona and notes; the AI learns from the owner\'s me
   for (const part of ['Mr. Rhizzy', 'market examples', 'numerator and a denominator', 'page twelve']) assert.ok(system.includes(part), part);
 });
 
-test('.quiz posts a poll and .reveal gives the answer', async () => {
+test('.quiz takes letter answers quietly, then .reveal scores them', async () => {
   const quiz = JSON.stringify({ question: 'What is 1/2 + 1/4?', options: ['3/4', '2/6', '1/8', '2/4'], answer: 0, why: 'Use a common denominator.' });
-  const { send, polls, texts } = setup({ ai: fakeAi([`Here you go:\n${quiz}`]) });
+  const { send, texts, store, guard } = setup({ ai: fakeAi([`Here you go:\n${quiz}`]) });
   await send('.quiz fractions', OWNER);
-  assert.deepEqual(polls[0].values, ['3/4', '2/6', '1/8', '2/4']);
-  assert.match(polls[0].name, /1\/2 \+ 1\/4/);
+  assert.match(texts.at(-1).text, /Quiz:\* What is 1\/2 \+ 1\/4\?\n\nA\) 3\/4\nB\) 2\/6\nC\) 1\/8\nD\) 2\/4/);
+  const said = () => texts.filter((t) => t.text).length;
+  const before = said();
+  await send('b', '2340000000005@s.whatsapp.net');
+  await send('A', STUDENT);
+  await send('C', STUDENT); // only the first answer counts
+  assert.equal(said(), before, 'answers are not replied to in the group');
+  assert.equal(texts.filter((t) => t.react && t.react.text === '📝').length, 3, 'each answer gets a quiet 📝');
   await send('.reveal', OWNER);
-  assert.match(texts.at(-1).text, /Answer:\* 3\/4\nUse a common denominator/);
+  assert.match(texts.at(-1).text, /Answer: A\) 3\/4\*\nUse a common denominator/);
+  assert.match(texts.at(-1).text, /Fastest: @2340000000003 \(\+5\)/);
+  assert.match(texts.at(-1).text, /1 of 2 got it right/);
+  assert.equal(store.pointsOf(G, STUDENT).points, 5);
+  assert.equal(store.pointsOf(G, '2340000000005@s.whatsapp.net').points, 1);
+  await send('.reveal', OWNER);
+  assert.match(texts.at(-1).text, /already revealed/);
+  guard.classroom.closeQuiz(G);
 });
 
 test('a malformed quiz from the AI is reported, not posted', async () => {

@@ -66,11 +66,14 @@ function controlCard(s) {
   owners.addEventListener('change', () => saveGlobal('owners', owners.value));
   const tz = el('input', { value: s.timezone, placeholder: 'Africa/Lagos' });
   tz.addEventListener('change', () => saveGlobal('timezone', tz.value.trim()));
+  const report = el('input', { type: 'time', value: s.reportTime || '' });
+  report.addEventListener('change', () => saveGlobal('reportTime', report.value));
   const fixed = s.envOwners.length ? `Also owners from OWNER_NUMBERS: ${s.envOwners.join(', ')}. ` : '';
   return el('div', { className: 'card fields' },
     el('label', {}, 'Who can command the bot', access),
     el('label', {}, 'Owner numbers, with country code', owners),
     el('label', {}, 'Time zone for daily open/close', tz),
+    el('label', {}, 'Daily report to you at (empty = off)', report),
     el('p', { className: 'hint wide', textContent: `${fixed}The linked number is always an owner.` }));
 }
 
@@ -271,6 +274,9 @@ function fillClasses(g) {
     rows.push(el('div', { className: 'classrow' }, el('span', { textContent: `🗓️ ${c.label}: ${c.topic}${c.wait ? '' : ' (starts at once)'}` }), cancel));
   }
   if (!rows.length) rows.push(el('p', { className: 'hint', textContent: 'No classes scheduled.' }));
+  if (g.top && g.top.length) {
+    rows.push(el('p', { className: 'hint', textContent: `🏆 ${g.top.map((r, i) => `${['🥇', '🥈', '🥉'][i]} +${r.member} (${r.points})`).join('   ')}` }));
+  }
   box.list.replaceChildren(...rows);
 }
 
@@ -301,7 +307,9 @@ function render(s) {
   const usage = $('ai').querySelector('.usage');
   if (s.ai && s.ai.ready && usage) usage.textContent = `Using ${s.ai.providers.join(', then ')}. ${s.ai.today} of ${s.ai.dailyLimit} free questions used today. Learned from ${s.ai.styleSamples} of your messages.`;
 
-  const control = JSON.stringify([s.access, s.owners, s.timezone]);
+  renderHealth(s);
+
+  const control = JSON.stringify([s.access, s.owners, s.timezone, s.reportTime]);
   if (s.access && control !== drawnControl) {
     drawnControl = control;
     $('control').replaceChildren(controlCard(s));
@@ -390,6 +398,50 @@ $('unlink').addEventListener('click', async () => {
   drawnGroups = '';
   load();
 });
+/** "3 min ago", "2 h ago" */
+function ago(ts, now) {
+  if (!ts) return 'not yet';
+  const s = Math.max(0, Math.round((now - ts) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+function renderHealth(s) {
+  const h = s.health;
+  $('reconnect').hidden = !h || !s.me;
+  if (!h) return;
+  const now = s.now || Date.now();
+  const good = (ok) => (ok ? '✅' : '⚠️');
+  const connected = s.status === 'connected';
+  const probeOk = connected && h.lastProbe && now - h.lastProbe < 6 * 60000;
+  const rows = [
+    [good(connected), 'WhatsApp', connected ? `connected since ${ago(h.connectedAt, now)}` : STATUS[s.status] || s.status],
+    [good(!connected || probeOk || now - h.connectedAt < 4 * 60000), 'Health check', h.lastProbe ? `WhatsApp answered ${ago(h.lastProbe, now)}` : 'first check within 2 minutes'],
+    ['📥', 'Last message received', ago(h.lastIn, now)],
+    [good(h.sendFailures < 2), 'Last message sent', `${ago(h.lastOut, now)}${h.sendFailures ? ` (${h.sendFailures} failed in a row)` : ''}`],
+    [good(h.storage === 'postgres' || !h.hosted), 'Saved to', h.storage === 'postgres' ? 'database (survives restarts)' : h.hosted ? 'server disk: lost when the host restarts. Add DATABASE_URL!' : 'this computer'],
+    [good(s.keepAwake || !h.hosted), 'Keep awake', s.keepAwake ? 'on' : h.hosted ? 'off' : 'not needed here'],
+    [good(h.decryptFailsHour < 5), 'Unreadable messages', h.decryptFailsHour ? `${h.decryptFailsHour} in the last hour` : 'none'],
+    ['🔁', 'Automatic reconnects', h.reconnects ? `${h.reconnects}, last ${ago(h.lastReconnect.at, now)} (${h.lastReconnect.reason})` : 'none needed'],
+    [good(!h.aiError || now - h.aiError.at > 3600000), 'AI teacher', h.aiError && now - h.aiError.at < 3600000 ? `last problem ${ago(h.aiError.at, now)}: ${h.aiError.message}` : 'no problems in the last hour']
+  ];
+  $('health').replaceChildren(...rows.map(([icon, k, v]) => el('div', { className: 'hrow' }, el('span', { textContent: icon }), el('b', { textContent: k }), el('span', { textContent: v }))));
+}
+
+$('reconnect').addEventListener('click', async () => {
+  const btn = $('reconnect');
+  btn.disabled = true;
+  try {
+    await api('reconnect', {});
+    $('notice').textContent = 'Reconnecting with the same login. This takes a few seconds.';
+  } catch (e) {
+    $('notice').textContent = e.message;
+  }
+  setTimeout(() => { btn.disabled = false; load(); }, 3000);
+});
+
 $('logout').addEventListener('click', () => api('logout', {}).catch(() => {}).then(showLogin));
 $('refresh').addEventListener('click', () => api('refresh', {}).catch(() => {}).then(load));
 load();

@@ -60,9 +60,35 @@ Every answer starts with 🤖, and the AI never claims to be you, so students al
 - **Everything switches on by itself:** when a class starts (dashboard, `.teach`, daily or scheduled), the AI teacher and auto-answer are turned on for that group, so students can ask questions during the class. A scheduled class up to an hour late, for example after a restart, still starts. One missed by more than an hour is skipped, and you get a message.
 - **Auto-answer:** `.autoanswer on` makes the bot answer any student message that looks like a question, with no tag needed. It skips replies to other people, messages that tag someone, and the teacher's own messages, and stays silent when a student hits a limit.
 
+### Points, quizzes and attendance
+
+- **Scored quizzes.** Quizzes (from `.quiz topic` and at the end of every class) list A, B, C, D options, and students reply with a letter. Each answer gets a quiet 📝 reaction so nobody can copy. When the quiz closes (4 minutes, or `.reveal`), the bot posts the answer and gives points: **+3** for correct, **+2** more for the fastest, **+1** for trying.
+- **Attendance.** Everyone who reacted to the "who is online?" message gets **+1** when the class starts. `.attendance` lists who came to recent classes.
+- **Leaderboard.** `.leaderboard` (everyone, once a minute) and `.points` (your own). `.resetpoints` starts over. The top three also show on the dashboard.
+
+### More ways to learn
+
+- **Questions about pictures.** A student sends a screenshot (an error, code, a diagram) and tags the bot in the caption, or replies to a picture and tags the bot. Needs the free Google Gemini key, because Groq's model reads text only.
+- **`.summary`** gives latecomers a short catch-up of the recent discussion (everyone, once per 10 minutes).
+- **Reminders.** "Class in 10 minutes" before every scheduled and daily class.
+- **Your evening report.** At 21:00 (change it under **Control**, or leave it empty to turn it off) you get a private message with the day's classes and attendance, AI answers used, top students, what protection caught, and connection health.
+
 **Limits that keep it free:** one question every 15 seconds per student, 25 per student a day, 400 per group a day, and 800 in total a day (`AI_DAILY_LIMIT`). Free plans can change, so check the providers' pages.
 
 **Privacy:** students' questions and your notes are sent to the AI provider to get an answer. Tell your students, and don't put private information in the notes.
+
+## Staying connected
+
+A WhatsApp bot can look connected while nothing gets through. GroupShield guards against that:
+
+- **Watchdog:** every 2 minutes it pings WhatsApp's server. Two missed answers, or four failed sends in a row, and it reconnects by itself with the same login.
+- **Group info is cached**, so sending many messages (a class) does not trip WhatsApp's rate limit.
+- **Recent messages are kept**, so when a phone cannot decrypt one, WhatsApp can ask for it again and the student still sees it.
+- **Encryption keys are saved within seconds**, so a restart never brings back stale keys.
+- **If another copy takes over the login** (for example briefly during a restart), it tries again after 2, 5, 10 and then 30 minutes, instead of stopping for good.
+- **An AI request that stalls is cut off** after a time limit, so it can never block the questions behind it.
+
+The dashboard's **Connection** panel shows all of this: last message received and sent, the last health check, unreadable messages, automatic reconnects and AI problems. It also warns if the login is saved only on the server's disk. **Reconnect** opens a fresh connection without unlinking.
 
 ## Unlinking WhatsApp
 
@@ -109,7 +135,8 @@ Send `.menu` in a group for the full list. Reply to a person, tag them or add th
 | Protection | `.status` `.shield` `.antibug` `.antispam` `.antiraid` `.antitag` `.antibot` `.antiword` `.antifake` (each `on`/`off`), `.antilink off/invites/all`, `.addword` `.delword` `.words`, `.allowcc 234,233`, `.set warnlimit 3`, `.scan` |
 | Members | `.kick` `.ban` `.unban` `.warn` `.unwarn` `.warnings` `.mute 30` `.unmute` `.promote` `.demote` `.add` `.del` |
 | Group | `.lock`/`.close` `.unlock`/`.open` `.autoclose 22:00` `.autoopen 06:00` `.tagall` `.hidetag` `.admins` `.groupinfo` `.link` `.resetlink` `.setname` `.setdesc` `.setrules` `.welcome` `.goodbye` `.requests` `.approve` `.reject` `.active` `.inactive` `.poll Q \| A \| B` |
-| AI teacher | `.ask` (everyone) `.ai on/off` `.autoanswer on/off` `.topic` `.teach topic` `.start` `.endclass` `.classsize 3` `.daily 18:00` `.syllabus a; b; c` `.studentclasses on/off` `.lesson topic` `.quiz topic` `.reveal`, and owner-only `.myname` `.persona` `.note` `.notes` `.clearnotes` `.forgetstyle` |
+| AI teacher | `.ask` (everyone) `.ai on/off` `.autoanswer on/off` `.topic` `.teach topic` `.start` `.endclass` `.classsize 3` `.daily 18:00` `.syllabus a; b; c` `.studentclasses on/off` `.lesson topic` `.quiz topic` `.reveal` `.summary` (everyone), and owner-only `.myname` `.persona` `.note` `.notes` `.clearnotes` `.forgetstyle` |
+| Points | `.leaderboard` `.points` (everyone) `.attendance` `.resetpoints` |
 | Owner | `.access owner/admins` `.addowner` `.delowner` `.owners` `.trust` `.untrust` `.trusted` `.timezone Africa/Lagos` |
 
 ## Settings
@@ -151,7 +178,7 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 95 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 109 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
 

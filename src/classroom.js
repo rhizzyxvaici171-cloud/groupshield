@@ -15,9 +15,10 @@ const ids = require('./ids');
 const DEFAULTS = {
   inviteTimeoutMs: 20 * 60000, // give up if not enough people react in 20 minutes
   partGapMs: 60000,            // pause between lesson parts, so people can read and ask
-  revealAfterMs: 3 * 60000,    // quiz answer
+  quizOpenMs: 4 * 60000,       // how long a quiz takes answers before it is revealed
   studentClassesPerDay: 3
 };
+const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 // "teach us XSS", "can you explain SQL injection", "give us a class on Linux"
 const TEACH = /^(?:please\s+|pls\s+|abeg\s+)?(?:can|could|would)?\s*(?:you\s+)?(?:please\s+)?(?:teach|explain|give\s+(?:us|me)\s+(?:a\s+)?(?:class|lesson)\s+(?:on|about)|start\s+(?:a\s+)?(?:class|lesson)\s+(?:on|about))\s+(?:us|me|the\s+class)?\s*(?:about|on)?\s*(.{2,120}?)[\s?.!]*$/i;
@@ -97,7 +98,11 @@ class Classroom {
     session.timers.forEach(clearTimeout);
     session.timers = [];
     const n = session.reactors.size;
-    await this.guard.send(group, `✅ ${n ? `${n} ${n === 1 ? 'person is' : 'people are'} here.` : 'Starting now.'} Let's learn *${session.topic}*! Ask questions any time: tag me or reply to my messages.`);
+    // Attendance: everyone who said they were online earns a point.
+    const attendees = [...session.reactors];
+    for (const m of attendees) this.guard.store.addPoints(group, m, { points: 1, classes: 1 });
+    this.guard.store.logClass(group, { topic: session.topic, by: session.by, attendees });
+    await this.guard.send(group, `✅ ${n ? `${n} ${n === 1 ? 'person is' : 'people are'} here (+1 point each).` : 'Starting now.'} Let's learn *${session.topic}*! Ask questions any time: tag me or reply to my messages.`);
 
     let plan;
     try {
@@ -118,20 +123,9 @@ class Classroom {
       await this.guard.send(group, `📘 *Part ${i + 1} of ${plan.parts.length}: ${p.title}*\n\n${p.text}`, { onSent: (id) => this.guard.markAiAnswer(id) });
       this.teacher.noteLine(group, 'Assistant', `${p.title}: ${p.text}`);
     });
-    if (plan.quiz) {
-      steps.push(async () => {
-        this.guard.quizzes.set(group, plan.quiz);
-        await this.guard.sendContent(group, { poll: { name: `🧠 Quick check: ${plan.quiz.question}`, values: plan.quiz.options, selectableCount: 1 } });
-      });
-    }
+    if (plan.quiz) steps.push(() => this.postQuiz(group, plan.quiz, 'Quick check'));
     steps.push(async () => {
-      await this.guard.send(group, `🎓 That's the class on *${session.topic}*. Well done! Any questions? Tag me or reply to any part.${plan.quiz ? ' I will reveal the quiz answer in a few minutes.' : ''}`);
-      if (plan.quiz) {
-        session.timers.push(setTimeout(async () => {
-          if (this.guard.quizzes.get(group) !== plan.quiz) return;
-          await this.guard.send(group, `✅ *Quiz answer:* ${plan.quiz.options[plan.quiz.answer]}${plan.quiz.why ? `\n${plan.quiz.why}` : ''}`);
-        }, this.t.revealAfterMs));
-      }
+      await this.guard.send(group, `🎓 That's the class on *${session.topic}*. Well done! Any questions? Tag me or reply to any part.${plan.quiz ? ' Answer the quiz above for points.' : ''}`);
       this.sessions.delete(group);
     });
 
@@ -150,6 +144,73 @@ class Classroom {
       };
       next();
     });
+  }
+
+  // ------------------------------------------------------------ quizzes
+
+  /**
+   * A quiz students answer by replying with a letter. Answers are collected
+   * quietly (a 📝 reaction, so nobody can copy), then revealed with points:
+   * 3 for a correct answer, 2 more for the fastest, 1 for trying.
+   */
+  async postQuiz(group, q, label = 'Quiz') {
+    this.closeQuiz(group);
+    const letters = q.options.map((o, i) => `${LETTERS[i]}) ${o}`).join('\n');
+    const quiz = { ...q, id: null, answers: new Map(), openUntil: Date.now() + this.t.quizOpenMs };
+    this.guard.quizzes.set(group, quiz);
+    const minutes = Math.max(1, Math.round(this.t.quizOpenMs / 60000));
+    await this.guard.send(group, `🧠 *${label}:* ${q.question}\n\n${letters}\n\n_Reply with the letter. You have ${minutes} minute${minutes === 1 ? '' : 's'}. Points for correct answers, extra for the fastest!_`, {
+      onSent: (id) => { quiz.id = id; }
+    });
+    quiz.timer = setTimeout(() => this.reveal(group).catch(() => {}), this.t.quizOpenMs);
+    return quiz;
+  }
+
+  /** a student's message while a quiz is open; true when it was an answer */
+  async onAnswer(group, msg, member, text) {
+    const quiz = this.guard.quizzes.get(group);
+    if (!quiz || quiz.closed || Date.now() > quiz.openUntil) return false;
+    const m = String(text || '').trim().match(/^\(?([a-f])\)?[.)!]?$/i);
+    if (!m) return false;
+    const index = LETTERS.indexOf(m[1].toUpperCase());
+    if (index >= quiz.options.length) return false;
+    if (!quiz.answers.has(member)) quiz.answers.set(member, { index, at: Date.now() });
+    await this.guard.queue.run('react', () => this.guard.sock.sendMessage(group, { react: { text: '📝', key: msg.key } }));
+    return true;
+  }
+
+  closeQuiz(group) {
+    const q = this.guard.quizzes.get(group);
+    if (q && q.timer) clearTimeout(q.timer);
+  }
+
+  /** close the quiz, post the answer and give points */
+  async reveal(group) {
+    const quiz = this.guard.quizzes.get(group);
+    if (!quiz) return { error: 'No quiz yet.' };
+    if (quiz.closed) return { error: 'That quiz is already revealed.' };
+    quiz.closed = true;
+    this.closeQuiz(group);
+    const entries = [...quiz.answers.entries()].sort((a, b) => a[1].at - b[1].at);
+    const right = entries.filter(([, a]) => a.index === quiz.answer).map(([m]) => m);
+    for (const [m, a] of entries) {
+      const correct = a.index === quiz.answer;
+      this.guard.store.addPoints(group, m, { points: correct ? 3 : 1, quizzes: 1, correct: correct ? 1 : 0 });
+    }
+    if (right[0]) this.guard.store.addPoints(group, right[0], { points: 2 });
+    const tag = (j) => `@${j.split('@')[0]}`;
+    const lines = [`✅ *Answer: ${LETTERS[quiz.answer]}) ${quiz.options[quiz.answer]}*`];
+    if (quiz.why) lines.push(quiz.why);
+    if (entries.length) {
+      lines.push('');
+      if (right[0]) lines.push(`⚡ Fastest: ${tag(right[0])} (+5)`);
+      if (right.length > 1) lines.push(`🎯 Also correct: ${right.slice(1, 20).map(tag).join(' ')} (+3)`);
+      lines.push(`${right.length} of ${entries.length} got it right.${right.length < entries.length ? ' Everyone who tried gets +1.' : ''}`);
+    } else {
+      lines.push('', 'Nobody answered this time.');
+    }
+    await this.guard.send(group, lines.join('\n'), { mentions: right.slice(0, 20) });
+    return { ok: true };
   }
 
   end(group) {

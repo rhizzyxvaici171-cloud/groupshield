@@ -18,7 +18,8 @@ function clean(s) {
 // First model is the default; the others are tried when it is overloaded or retired.
 const PROVIDERS = {
   groq: { base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', backups: ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b'] },
-  gemini: { base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.5-flash-lite', backups: ['gemini-flash-latest', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'] },
+  // Gemini also reads pictures, so students can ask about a screenshot.
+  gemini: { base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.5-flash-lite', backups: ['gemini-flash-latest', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'], vision: true },
   openrouter: { base: 'https://openrouter.ai/api/v1', model: 'openai/gpt-oss-120b:free', backups: ['openai/gpt-oss-20b:free'] }
 };
 
@@ -29,7 +30,10 @@ const LIMITS = {
   notesChars: 30000,        // course notes sent with every question
   personaChars: 3000,
   styleSamples: 25,
-  historyLines: 12,
+  historyLines: 12,         // recent chat sent with a question
+  summaryLines: 80,         // recent chat kept for .summary
+  summaryGapMs: 10 * 60000, // one summary per group every 10 minutes
+  imageBytes: 5 * 1024 * 1024,
   answerChars: 3500
 };
 
@@ -43,6 +47,7 @@ function providerConfig(env, prefix) {
     base: (env[`${prefix}BASE_URL`] || preset.base).replace(/\/+$/, ''),
     model: env[`${prefix}MODEL`] || preset.model,
     backups: env[`${prefix}MODEL`] ? [] : preset.backups || [],
+    vision: !!preset.vision && !env[`${prefix}BASE_URL`],
     key
   };
 }
@@ -77,6 +82,9 @@ async function complete(provider, messages, { maxTokens = 900, fetchImpl = fetch
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   let res;
+  let body;
+  // The time limit covers reading the answer too: a provider that stalls
+  // half-way through must not hold up every question after it.
   try {
     res = await fetchImpl(`${provider.base}/chat/completions`, {
       method: 'POST',
@@ -84,12 +92,15 @@ async function complete(provider, messages, { maxTokens = 900, fetchImpl = fetch
       body: JSON.stringify({ model: provider.model, messages, max_tokens: maxTokens, temperature: 0.5 }),
       signal: ctl.signal
     });
+    body = await Promise.race([
+      res.json().catch(() => ({})),
+      new Promise((_, reject) => ctl.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true }))
+    ]);
   } catch (e) {
     throw new AiError(`network: ${e.name === 'AbortError' ? 'timed out' : e.message}`, true);
   } finally {
     clearTimeout(t);
   }
-  const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = printable(String((body.error && body.error.message) || res.statusText || '')).slice(0, 200);
     // 429 = out of free quota for now; 5xx = provider trouble. Both: try the next one.
@@ -149,10 +160,12 @@ function systemPrompt({ botName, teacher, persona, notes, style, topic }) {
 }
 
 class Teacher {
-  constructor({ config, store, logger, aiConfig, fetchImpl, env }) {
+  constructor({ config, store, logger, aiConfig, fetchImpl, env, health, jobLimitMs = 150000 }) {
     this.config = config;
     this.store = store;
     this.logger = logger;
+    this.health = health || null;
+    this.jobLimitMs = jobLimitMs;
     this.env = env || process.env;
     this.fixed = !!aiConfig;
     this.ai = aiConfig || loadAiConfig(this.env, store.aiKeys ? store.aiKeys() : {});
@@ -223,7 +236,7 @@ class Teacher {
     if (!text) return;
     const list = this.history.get(group) || [];
     list.push(`${who}: ${clean(text).slice(0, 300)}`);
-    this.history.set(group, list.slice(-LIMITS.historyLines));
+    this.history.set(group, list.slice(-LIMITS.summaryLines));
     if (this.history.size > 300) this.history.delete(this.history.keys().next().value);
   }
 
@@ -256,9 +269,13 @@ class Teacher {
     this.store.save();
   }
 
-  async call(messages, maxTokens) {
+  get canSee() {
+    return this.ai.providers.some((p) => p.vision);
+  }
+
+  async call(messages, maxTokens, { vision = false } = {}) {
     let last;
-    for (const p of this.ai.providers) {
+    for (const p of this.ai.providers.filter((x) => !vision || x.vision)) {
       try {
         return (await completeAny(p, messages, { maxTokens, fetchImpl: this.fetchImpl })).text;
       } catch (e) {
@@ -270,9 +287,21 @@ class Teacher {
     throw last || new AiError('no provider', false);
   }
 
+  /** one AI job at a time; none may take longer than jobLimitMs, whatever happens */
   run(fn) {
-    const task = this.chain.then(fn, fn);
-    this.chain = task.catch(() => {});
+    const limited = () => {
+      let timer;
+      return Promise.race([
+        Promise.resolve().then(fn),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new AiError('the AI took too long', true)), this.jobLimitMs);
+        })
+      ]).finally(() => clearTimeout(timer));
+    };
+    const task = this.chain.then(limited, limited);
+    this.chain = task.catch((e) => {
+      if (this.health) this.health.aiError = { at: Date.now(), message: String(e.message).slice(0, 200) };
+    });
     return task;
   }
 
@@ -290,22 +319,54 @@ class Teacher {
   }
 
   /** answer a student's question; returns text for the group */
-  async answer({ group, student, studentName, question, quoted }) {
+  /**
+   * answer a student's question; returns text for the group.
+   * image: { mime, data } (base64) when the student asked about a picture.
+   */
+  async answer({ group, student, studentName, question, quoted, image }) {
     const why = this.limitReason(group, student);
     if (why) return { text: why === 'not set up' ? null : why, limited: true };
+    if (image && !this.canSee) {
+      return { text: 'I can only read text for now. Ask your teacher to add a free Google Gemini key so I can look at pictures.', limited: true };
+    }
     this.count(group, student);
     const context = (this.history.get(group) || []).slice(-LIMITS.historyLines);
     const user = [
       context.length ? `Recent messages in the group:\n${context.join('\n')}\n` : '',
       quoted ? `The student is replying to this earlier message:\n"${clean(quoted).slice(0, 1500)}"\n` : '',
-      `Question from ${clean(studentName || 'a student').slice(0, 40)}:\n${clean(question).slice(0, 2000)}`
+      image ? 'The student attached a picture (a screenshot, error, diagram or code). Look at it carefully and explain what it shows before answering.\n' : '',
+      `Question from ${clean(studentName || 'a student').slice(0, 40)}:\n${clean(question || 'What does this picture show? Explain it.').slice(0, 2000)}`
     ].filter(Boolean).join('\n');
+    const content = image
+      ? [{ type: 'text', text: user }, { type: 'image_url', image_url: { url: `data:${image.mime};base64,${image.data}` } }]
+      : user;
     try {
-      const text = await this.run(() => this.call([{ role: 'system', content: this.system(group) }, { role: 'user', content: user }], 900));
+      const text = await this.run(() => this.call([{ role: 'system', content: this.system(group) }, { role: 'user', content }], 900, { vision: !!image }));
       return { text: forWhatsApp(text) };
     } catch (e) {
       return { text: '🤖 I could not answer right now. Please try again in a minute.', failed: e.message };
     }
+  }
+
+  canSummarize(group) {
+    this.lastSummary ||= new Map();
+    if (Date.now() - (this.lastSummary.get(group) || 0) < LIMITS.summaryGapMs) return false;
+    return true;
+  }
+
+  /** a catch-up of the recent discussion, for students who just arrived */
+  async summary(group) {
+    const lines = this.history.get(group) || [];
+    if (lines.length < 5) return null;
+    this.lastSummary ||= new Map();
+    this.lastSummary.set(group, Date.now());
+    const text = await this.run(() => this.call([
+      { role: 'system', content: this.system(group) },
+      { role: 'user', content: `Here is the recent discussion in the group:\n${lines.join('\n')}\n\nWrite a short catch-up for a student who just arrived: the main points taught, questions asked and their answers, and any task given. Under 150 words, a few bullet points.` }
+    ], 900));
+    this.usage().count++;
+    this.store.save();
+    return forWhatsApp(text);
   }
 
   /** a short lesson in the teacher's voice */

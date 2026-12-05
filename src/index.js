@@ -12,6 +12,7 @@ const commands = require('./commands');
 const { createWeb } = require('./web');
 const { Teacher } = require('./ai');
 const { startKeepAwake } = require('./keepalive');
+const { TtlCache, SentMessages, Health, CIPHERTEXT } = require('./health');
 const ids = require('./ids');
 
 loadDotEnv();
@@ -27,12 +28,18 @@ const app = {
   store: null,
   groups: [],
   lastError: '',
-  startedAt: Date.now()
+  startedAt: Date.now(),
+  health: new Health(),
+  // Shared by every connection, so a reconnect does not start from nothing:
+  groupCache: new Map(),       // group -> { at, meta }; also given to WhatsApp's library
+  retryCache: new TtlCache(),  // WhatsApp's message retry counters
+  sent: new SentMessages()     // the bot's recent messages, for resends
 };
 
 let baileys;
 let storage;
 let retries = 0;
+let replacedTries = 0;
 let reconnectTimer = null;
 let stopping = false;
 
@@ -47,10 +54,28 @@ function onConnectError(e) {
   reconnectSoon(Math.min(60000, 2000 * 2 ** Math.min(retries++, 5)));
 }
 
+/** drop the current connection and open a new one with the same login */
+function forceReconnect(reason) {
+  const old = app.sock;
+  logger.warn({ reason }, 'reconnecting');
+  app.health.reconnecting(reason);
+  app.sock = null; // the old connection's events are ignored from now on
+  app.guard = null;
+  app.status = 'connecting';
+  try {
+    if (old) old.end(new Error(`reconnect: ${reason}`));
+  } catch {
+    /* already closed */
+  }
+  retries = 0;
+  reconnectSoon(1500);
+}
+
 async function refreshGroups() {
   if (!app.sock || app.status !== 'connected') return;
   try {
     const all = await withTimeout(app.sock.groupFetchAllParticipating(), 20000);
+    for (const g of Object.values(all)) app.groupCache.set(g.id, { at: Date.now(), meta: g });
     app.groups = Object.values(all).map((g) => ({
       id: g.id,
       name: g.subject || g.id,
@@ -64,9 +89,9 @@ async function refreshGroups() {
 
 async function connect() {
   if (stopping) return;
-  const { makeWASocket, makeCacheableSignalKeyStore, DisconnectReason, Browsers, fetchLatestBaileysVersion } = baileys;
+  const { makeWASocket, makeCacheableSignalKeyStore, DisconnectReason, Browsers, fetchLatestBaileysVersion, downloadMediaMessage } = baileys;
   const auth = createAuthState(storage, baileys);
-  const silent = pino({ level: 'silent' });
+  const libLogger = pino({ level: config.baileysLogLevel, base: undefined }).child({ lib: 'whatsapp' });
 
   let version;
   try {
@@ -78,22 +103,41 @@ async function connect() {
   app.status = auth.state.creds.registered || auth.state.creds.me ? 'connecting' : 'scan';
   const sock = makeWASocket({
     ...(version ? { version } : {}),
-    logger: silent,
-    auth: { creds: auth.state.creds, keys: makeCacheableSignalKeyStore(auth.state.keys, silent) },
+    logger: libLogger,
+    auth: { creds: auth.state.creds, keys: makeCacheableSignalKeyStore(auth.state.keys, libLogger) },
     browser: Browsers.ubuntu('Chrome'),
     syncFullHistory: false,
     shouldSyncHistoryMessage: () => false,
     markOnlineOnConnect: false,
-    getMessage: async () => undefined
+    // Without this every message to a group asks WhatsApp for the member
+    // list first; WhatsApp rate-limits that and sends start failing.
+    cachedGroupMetadata: async (jid) => app.groupCache.get(jid)?.meta,
+    // When a phone could not decrypt one of our messages, send it again.
+    getMessage: async (key) => app.sent.get(key.id),
+    msgRetryCounterCache: app.retryCache
   });
   app.sock = sock;
-  const guard = new Guard({ sock, config, store: app.store, logger, commands, queue: new ActionQueue(logger), teacher: app.teacher });
+  const guard = new Guard({
+    sock, config, store: app.store, logger, commands, teacher: app.teacher,
+    queue: new ActionQueue(logger),
+    metaCache: app.groupCache,
+    sent: app.sent,
+    health: app.health,
+    downloadMedia: (msg) => downloadMediaMessage(msg, 'buffer', {}, { logger: libLogger, reuploadRequest: sock.updateMediaMessage })
+  });
 
   sock.ev.on('creds.update', (update) => {
     Object.assign(auth.state.creds, update);
     auth.saveCreds();
   });
-  sock.ev.on('messages.upsert', (m) => guard.onMessages(m));
+  sock.ev.on('messages.upsert', (m) => {
+    if (app.sock !== sock) return;
+    for (const msg of (m && m.messages) || []) {
+      if (msg.messageStubType === CIPHERTEXT) app.health.decryptFailed();
+      else if (!msg.key?.fromMe) app.health.lastIn = Date.now();
+    }
+    guard.onMessages(m);
+  });
   sock.ev.on('group-participants.update', (u) => guard.onParticipants(u));
   sock.ev.on('groups.update', (u) => guard.onGroups(u));
   sock.ev.on('group.join-request', (r) => guard.onJoinRequest(r));
@@ -107,10 +151,12 @@ async function connect() {
     }
     if (u.connection === 'open') {
       retries = 0;
+      replacedTries = 0;
       app.status = 'connected';
       app.qr = null;
       app.lastError = '';
       app.guard = guard;
+      app.health.connected();
       app.me = ids.phoneOf(ids.selfIds(sock));
       logger.info('connected to WhatsApp');
       await refreshGroups();
@@ -134,11 +180,25 @@ async function connect() {
         return;
       }
       if (code === DisconnectReason.connectionReplaced) {
-        // Another copy is running, for example during a redeploy. Fighting it
-        // would corrupt the shared login, so this copy stops and stays quiet.
+        // Another copy took over, usually for a moment while the host restarts.
+        // Stop writing so the two copies do not overwrite each other's keys,
+        // then try again later with whatever the other copy saved.
+        const waits = [2, 5, 10, 30];
+        const minutes = waits[Math.min(replacedTries++, waits.length - 1)];
         app.status = 'replaced';
-        app.lastError = 'Another copy of the bot took over this login.';
+        app.lastError = `Another copy of the bot used this login. Trying again in ${minutes} minutes.`;
         storage.readOnly = true;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(async () => {
+          try {
+            await storage.reload();
+          } catch (e) {
+            logger.warn({ error: e.message }, 'reload after takeover failed');
+          }
+          storage.readOnly = false;
+          app.health.reconnecting('taken over by another copy');
+          connect().catch(onConnectError);
+        }, minutes * 60000);
         return;
       }
       app.status = 'connecting';
@@ -146,6 +206,26 @@ async function connect() {
       reconnectSoon(Math.min(60000, 2000 * 2 ** Math.min(retries++, 5)));
     }
   });
+}
+
+/**
+ * Watchdog, every 2 minutes: is the connection really alive? A connection can
+ * look open while nothing gets through, so the bot asks WhatsApp's server for
+ * a ping, and treats a run of failed sends as a dead connection too.
+ */
+async function watchdog() {
+  const sock = app.sock;
+  if (!sock || app.status !== 'connected') return;
+  try {
+    await withTimeout(sock.query({ tag: 'iq', attrs: { to: 's.whatsapp.net', type: 'get', xmlns: 'w:p' }, content: [{ tag: 'ping', attrs: {} }] }), 20000);
+    app.health.lastProbe = Date.now();
+    app.health.probeFailures = 0;
+  } catch (e) {
+    app.health.probeFailures++;
+    logger.warn({ error: e.message, failures: app.health.probeFailures }, 'WhatsApp did not answer the health check');
+    if (app.health.probeFailures >= 2 && app.sock === sock) return forceReconnect('no answer from WhatsApp');
+  }
+  if (app.health.sendFailures >= 4 && app.sock === sock) forceReconnect('messages are not going out');
 }
 
 async function requestPairingCode(phone) {
@@ -184,11 +264,24 @@ async function unlinkWhatsApp() {
   await clearAuth(storage);
   app.me = null;
   app.groups = [];
+  app.groupCache.clear();
   app.lastError = remote ? '' : 'Unlinked here. If the device is still listed on your phone, remove it under Linked devices.';
   retries = 0;
   logger.info({ remote }, 'WhatsApp unlinked from the dashboard');
   reconnectSoon(1500);
   return { remote };
+}
+
+/** the dashboard's Reconnect button: a fresh connection, same login */
+async function reconnectWhatsApp() {
+  if (!storage || stopping || !app.store) throw new Error('The bot is still starting. Try again in a moment.');
+  clearTimeout(reconnectTimer);
+  if (app.status === 'replaced') {
+    await storage.reload().catch(() => {});
+    storage.readOnly = false;
+  }
+  forceReconnect('Reconnect button');
+  return { ok: true };
 }
 
 async function shutdown(signal) {
@@ -214,9 +307,10 @@ async function main() {
     console.log(`\n  Dashboard password for this run: ${config.adminPassword}\n`);
   }
   storage = createStorage(config, logger);
+  app.storageKind = storage.backend.kind;
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
-  const web = createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhatsApp, logger });
+  const web = createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhatsApp, reconnectWhatsApp, logger });
   web.listen(config.port, config.host, () => logger.info(`dashboard on http://${config.host}:${config.port}`));
   app.keepAwake = startKeepAwake({ url: config.keepAwakeUrl, logger });
 
@@ -228,13 +322,14 @@ async function main() {
   if (stopping) return;
   await storage.init();
   app.store = new Store(storage);
-  app.teacher = new Teacher({ config, store: app.store, logger });
+  app.teacher = new Teacher({ config, store: app.store, logger, health: app.health });
   if (app.teacher.ready) logger.info({ ai: app.teacher.status().providers }, 'AI teacher ready');
   process.on('unhandledRejection', (e) => logger.error({ error: String(e?.message || e) }, 'unhandled rejection'));
   setInterval(() => {
     app.guard?.releaseExpiredLocks().catch((e) => logger.error({ error: e.message }, 'unlock failed'));
     app.guard?.runSchedules().catch((e) => logger.error({ error: e.message }, 'schedule failed'));
   }, 30000).unref();
+  setInterval(() => watchdog().catch((e) => logger.error({ error: e.message }, 'watchdog failed')), 2 * 60000).unref();
   connect().catch(onConnectError);
 }
 

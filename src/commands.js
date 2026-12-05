@@ -326,7 +326,7 @@ def('lesson', 'admin', 'AI teacher', 'topic - post a short lesson', async (x) =>
     return x.reply('🤖 The AI could not write that lesson right now. Try again in a minute.');
   }
 });
-def('quiz', 'admin', 'AI teacher', 'topic - post a quiz question as a poll', async (x) => {
+def('quiz', 'admin', 'AI teacher', 'topic - a scored quiz; students reply with a letter', async (x) => {
   const t = x.guard.teacher;
   if (!t || !t.ready) return x.reply(AI_OFF);
   if (!x.rest) return x.reply(`Use ${x.p}quiz fractions`);
@@ -336,15 +336,53 @@ def('quiz', 'admin', 'AI teacher', 'topic - post a quiz question as a poll', asy
   } catch (e) {
     return x.reply('🤖 The AI could not make a quiz right now. Try again in a minute.');
   }
-  x.guard.quizzes.set(x.chat, q);
-  await x.guard.sendContent(x.chat, { poll: { name: `🧠 ${q.question}`, values: q.options, selectableCount: 1 } });
-  return x.reply(`Answer revealed with ${x.p}reveal`);
+  await x.guard.classroom.postQuiz(x.chat, q);
+  return null;
 });
-def('reveal', 'admin', 'AI teacher', 'show the answer to the last quiz', async (x) => {
-  const q = x.guard.quizzes.get(x.chat);
-  if (!q) return x.reply(`No quiz yet. Start one with ${x.p}quiz topic`);
-  return x.guard.send(x.chat, `✅ *Answer:* ${q.options[q.answer]}${q.why ? `\n${q.why}` : ''}`);
+def('reveal', 'admin', 'AI teacher', 'close the quiz now and show the answer', async (x) => {
+  const r = await x.guard.classroom.reveal(x.chat);
+  if (r.error) return x.reply(r.error === 'No quiz yet.' ? `No quiz yet. Start one with ${x.p}quiz topic` : r.error);
+  return null;
 });
+
+// Everyone may look at the scores; once a minute per group, so it cannot be spammed.
+const lastBoard = new Map();
+function boardCooldown(x) {
+  const last = lastBoard.get(x.chat) || 0;
+  if (!x.owner && Date.now() - last < 60000) return true;
+  lastBoard.set(x.chat, Date.now());
+  return false;
+}
+def('leaderboard', 'public', 'Points', 'top students', async (x) => {
+  if (boardCooldown(x)) return null;
+  const top = x.store.leaderboard(x.chat, 10);
+  if (!top.length) return x.reply('No points yet. Join a class or answer a quiz to get on the board!');
+  const medal = ['🥇', '🥈', '🥉'];
+  const lines = top.map((r, i) => `${medal[i] || `${i + 1}.`} ${at(r.member)}: *${r.points}* pts (${r.correct}/${r.quizzes} quizzes, ${r.classes} classes)`);
+  return x.reply(`🏆 *Leaderboard*\n${lines.join('\n')}`, { mentions: top.map((r) => r.member) });
+}, { aliases: ['top', 'board'] });
+def('points', 'public', 'Points', 'your own points', async (x) => {
+  const me = x.guard.member(x.meta, x.sender).jid;
+  const r = x.store.pointsOf(x.chat, me);
+  return x.reply(`⭐ ${at(me)}: *${r.points}* points. Quizzes right: ${r.correct} of ${r.quizzes}. Classes: ${r.classes}.`, { mentions: [me] });
+}, { aliases: ['mypoints', 'score'] });
+def('attendance', 'admin', 'Points', 'who came to recent classes', async (x) => {
+  const log = x.store.classLog(x.chat).slice(0, 5);
+  if (!log.length) return x.reply('No classes yet.');
+  const lines = log.map((c) => `📘 *${c.topic}* (${new Date(c.at).toDateString()}): ${c.attendees.length} present${c.attendees.length ? `\n${c.attendees.slice(0, 30).map(at).join(' ')}` : ''}`);
+  return x.reply(`🧾 *Attendance*\n\n${lines.join('\n\n')}`, { mentions: [...new Set(log.flatMap((c) => c.attendees.slice(0, 30)))] });
+});
+def('resetpoints', 'owner', 'Points', 'clear the points in this group', async (x) => {
+  x.store.resetPoints(x.chat);
+  return x.reply('🧹 Points cleared. A fresh start!');
+});
+def('summary', 'public', 'AI teacher', 'catch up on the recent discussion', async (x) => {
+  const t = x.guard.teacher;
+  if (!t || !t.ready || !x.s.ai) return null;
+  if (!x.owner && !t.canSummarize(x.chat)) return x.reply('🤖 I summarized just now. Scroll up, or try again in a few minutes.');
+  const text = await t.summary(x.chat).catch(() => null);
+  return x.reply(text ? `📝 *Catch-up*\n${text}` : '🤖 There is not much to summarize yet.');
+}, { aliases: ['catchup', 'recap'] });
 def('teach', 'admin', 'AI teacher', 'topic - start a live class (asks who is online first)', async (x) => {
   const t = x.guard.teacher;
   if (!t || !t.ready) return x.reply(AI_OFF);

@@ -10,7 +10,7 @@ const QRCode = require('qrcode');
 const { GROUP_DEFAULTS, BOUNDS } = require('./store');
 const { zonedToUtc } = require('./guard');
 
-const GLOBALS = ['access', 'owners', 'timezone'];
+const GLOBALS = ['access', 'owners', 'timezone', 'reportTime'];
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const FILES = {
@@ -28,7 +28,7 @@ const HEADERS = {
 };
 const SESSION_MS = 12 * 3600 * 1000;
 
-function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhatsApp, logger }) {
+function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhatsApp, reconnectWhatsApp, logger }) {
   // Changing the password signs everyone out.
   const key = crypto.createHash('sha256').update(`cookie|${config.sessionSecret}|${config.adminPassword}`).digest();
   const sign = (s) => crypto.createHmac('sha256', key).update(s).digest('base64url');
@@ -99,6 +99,7 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhats
       owners: app.store.state.owners,
       envOwners: config.owners,
       timezone: app.store.state.timezone,
+      reportTime: app.store.state.reportTime,
       stats: app.store.state.stats,
       incidents: app.store.state.incidents.slice(0, 50),
       groups: app.groups.map((g) => {
@@ -107,10 +108,12 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhats
           ...g,
           settings: app.store.settings(g.id),
           classes: app.store.scheduledClasses(g.id).map((c) => ({ id: c.id, topic: c.topic, label: c.label, at: c.at, wait: c.wait })),
+          top: app.store.leaderboard(g.id, 3).map((r) => ({ member: r.member.split('@')[0], points: r.points })),
           liveClass: live ? { topic: live.topic, stage: live.stage, reacted: live.reactors.size, needed: live.needed } : null
         };
       }),
       keepAwake: !!(app.keepAwake && app.keepAwake.enabled),
+      health: app.health ? { ...app.health.snapshot(), storage: app.storageKind || 'file', hosted: !!config.keepAwakeUrl } : null,
       now: Date.now(),
       bounds: BOUNDS
     };
@@ -146,6 +149,14 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhats
     if (url === '/api/refresh') {
       await refreshGroups();
       return send(res, 200, { ok: true });
+    }
+    if (url === '/api/reconnect') {
+      if (!reconnectWhatsApp) return send(res, 400, { error: 'Not available.' });
+      try {
+        return send(res, 200, await reconnectWhatsApp());
+      } catch (e) {
+        return send(res, 400, { error: e.message });
+      }
     }
     if (url === '/api/unlink') {
       // Asked for explicitly, so a stray request cannot sign the bot out.

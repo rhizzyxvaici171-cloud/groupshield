@@ -84,8 +84,11 @@ function zonedToUtc(local, timeZone) {
 const LATE_LIMIT_MS = 60 * 60000; // a class missed by more than an hour is skipped, not started late
 
 class Guard {
-  constructor({ sock, config, store, logger, commands, queue, teacher }) {
+  constructor({ sock, config, store, logger, commands, queue, teacher, metaCache, sent, health, downloadMedia }) {
     this.teacher = teacher || null;
+    this.sent = sent || null;           // the bot's messages, kept for resends
+    this.health = health || null;
+    this.downloadMedia = downloadMedia || null;
     this.aiAnswers = new Set(); // ids of the AI's own answers, for follow-up replies
     this.quizzes = new Map(); // group -> last quiz, for .reveal
     this.classroom = new Classroom({ guard: this, timing: config.classTiming });
@@ -101,7 +104,8 @@ class Guard {
     this.attacks = new policy.RateWindow();
     this.repeat = new policy.RateWindow();
     this.bots = new BotWatch();
-    this.metaCache = new Map();
+    // Shared with WhatsApp's library (cachedGroupMetadata) and kept across reconnects.
+    this.metaCache = metaCache || new Map();
     this.sentIds = new Set();
     this.handled = new Set();
     this.lastAlert = 0;
@@ -142,20 +146,23 @@ class Guard {
   }
 
   async sendContent(jid, content, quoted, onSent) {
-    return this.queue.run('send', async () => {
+    const ok = await this.queue.run('send', async () => {
       const m = await this.sock.sendMessage(jid, content, quoted ? { quoted } : {});
       if (m && m.key && m.key.id) {
         if (onSent) onSent(m.key.id);
+        if (this.sent && m.message) this.sent.add(m.key.id, m.message);
         this.sentIds.add(m.key.id);
         if (this.sentIds.size > 500) this.sentIds.delete(this.sentIds.values().next().value);
       }
     });
+    if (this.health) this.health.sent(ok);
+    return ok;
   }
 
   /** private alert to the owner(s); at most one every 10 seconds */
-  async alert(lines) {
-    if (Date.now() - this.lastAlert < 10000) return;
-    this.lastAlert = Date.now();
+  async alert(lines, { force = false } = {}) {
+    if (!force && Date.now() - this.lastAlert < 10000) return;
+    if (!force) this.lastAlert = Date.now();
     const self = ids.selfIds(this.sock).find((i) => i.endsWith('@s.whatsapp.net'));
     const owners = this.ownerNumbers();
     const targets = owners.length ? owners.map((n) => `${n}@s.whatsapp.net`) : [self];
@@ -280,6 +287,13 @@ class Guard {
         if (late < 0 || late > 10 || !this.store.claimSchedule(jid, what, clock.day)) continue;
         if (await this.queue.run(`auto${what}`, () => this.sock.groupSettingUpdate(jid, setting))) await this.send(jid, text);
       }
+      // 10 minutes before the daily class, a heads-up so people come online.
+      if (s.dailyTime && s.syllabus.length) {
+        const until = toMinutes(s.dailyTime) - clock.minutes;
+        if (until > 0 && until <= 10 && this.store.claimSchedule(jid, 'remind', clock.day)) {
+          await this.send(jid, `⏰ Class in ${until} minute${until === 1 ? '' : 's'}: *${this.store.peekTopic(jid)}*. Get ready!`);
+        }
+      }
       // The daily class: the next topic from the syllabus, at the set time.
       // Up to an hour late still counts, in case the host was restarting.
       if (s.dailyTime && s.syllabus.length && !this.classroom.active(jid)) {
@@ -291,8 +305,29 @@ class Guard {
       }
     }
 
-    // One-off classes scheduled on the dashboard.
+    // One-off classes scheduled on the dashboard: a reminder 10 minutes before...
     const nowMs = now.getTime();
+    for (const jid of Object.keys(this.store.state.groups)) {
+      for (const cls of this.store.scheduledClasses(jid)) {
+        const until = Math.round((cls.at - nowMs) / 60000);
+        if (!cls.reminded && until > 0 && until <= 10) {
+          this.store.markReminded(jid, cls.id);
+          await this.send(jid, `⏰ Class in ${until} minute${until === 1 ? '' : 's'}: *${cls.topic}*. Get ready!`);
+        }
+      }
+    }
+    // ...the owner's evening report...
+    this.store.daily(clock.day);
+    const rt = this.store.state.reportTime;
+    if (rt && this.store.state.lastReportDay !== clock.day) {
+      const late = clock.minutes - toMinutes(rt);
+      if (late >= 0 && late <= 60) {
+        this.store.state.lastReportDay = clock.day;
+        this.store.save(true);
+        await this.alert(this.report(clock.day), { force: true });
+      }
+    }
+    // ...and the class itself.
     for (const { jid, cls } of this.store.dueClasses(nowMs)) {
       if (nowMs - cls.at > LATE_LIMIT_MS) {
         this.store.removeClass(jid, cls.id);
@@ -304,6 +339,33 @@ class Guard {
       this.store.removeClass(jid, cls.id);
       await this.startClass(jid, cls.topic, { by: 'scheduled', wait: cls.wait });
     }
+  }
+
+  /** the owner's evening report, as lines of text */
+  report(day) {
+    const st = this.store.state.stats;
+    const base = (this.store.state.daily && this.store.state.daily.base) || {};
+    const d = (k) => Math.max(0, (st[k] || 0) - (base[k] || 0));
+    const since = Date.now() - 24 * 3600000;
+    const name = (jid) => printable(((this.metaCache.get(jid) || {}).meta || {}).subject || 'a group');
+    const lines = [`📊 *${this.config.botName} daily report* (${day})`, ''];
+    const classes = [];
+    const tops = [];
+    for (const jid of Object.keys(this.store.state.groups)) {
+      for (const c of this.store.classLog(jid).filter((x) => x.at >= since)) classes.push(`• ${c.topic}: ${c.attendees.length} present (${name(jid)})`);
+      const top = this.store.leaderboard(jid, 3);
+      if (top.length) tops.push(`${name(jid)}: ${top.map((r, i) => `${['🥇', '🥈', '🥉'][i]} +${r.member.split('@')[0]} ${r.points}`).join('  ')}`);
+    }
+    lines.push(`📘 Classes today: ${classes.length}`, ...classes);
+    if (this.teacher && this.teacher.ready) lines.push(`🤖 AI answers today: ${this.teacher.status().today} of ${this.teacher.status().dailyLimit}`);
+    if (tops.length) lines.push('', '🏆 Top students', ...tops);
+    lines.push('', `🛡️ Protection today: ${d('bugs')} bugs, ${d('bots')} bot replies, ${d('deleted')} deleted, ${d('warned')} warnings, ${d('kicked')} removed`);
+    if (this.health) {
+      const h = this.health.snapshot();
+      const hours = h.connectedAt ? Math.floor((Date.now() - h.connectedAt) / 3600000) : 0;
+      lines.push(`💚 Connected for ${hours}h, ${h.reconnects} reconnect${h.reconnects === 1 ? '' : 's'} since start${h.decryptFailsHour ? `, ${h.decryptFailsHour} unreadable messages in the last hour` : ''}`);
+    }
+    return lines;
   }
 
   /**
@@ -401,6 +463,11 @@ class Guard {
 
     if (!fresh || edit || reaction || !this.commands) return null;
 
+    // A letter while a quiz is open is an answer, not a chat message.
+    if (group && !fromMe && this.quizzes.has(chat) && (await this.classroom.onAnswer(chat, msg, this.member(meta, sender).jid, text))) {
+      return { quiz: 'answered' };
+    }
+
     // Our own commands: obeyed only from people allowed to give them.
     if (text.startsWith(this.config.prefix) && text.length < 2500) {
       const cmd = this.commands.find(text, this.config.prefix);
@@ -436,7 +503,7 @@ class Guard {
       if (asked) {
         const topic = asked.tagged && teachRequest(asked.question);
         if (topic) return this.requestClass(c, topic);
-        return this.askAi({ ...c, question: asked.question, quoted: asked.quoted });
+        return this.askAi({ ...c, question: asked.question, quoted: asked.quoted, image: asked.image });
       }
       // Auto-answer: a plain question from a student, not aimed at anyone else.
       if (s.aiAuto && !owner && this.looksLikeQuestion(msg, text)) {
@@ -455,11 +522,35 @@ class Guard {
     const tagged = Array.isArray(ctx.mentionedJid) && ids.overlaps(ids.uniq(ctx.mentionedJid), self);
     const followUp = ctx.stanzaId && this.aiAnswers.has(ctx.stanzaId);
     if (!tagged && !followUp) return null;
-    const question = text.replace(/@\S+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (question.length < 2) return null;
+    // A picture's caption is the question when the bot is tagged on a picture.
+    const own = policy.content(msg.message);
+    const words = text || (own.imageMessage && own.imageMessage.caption) || '';
+    const question = words.replace(/@\S+/g, ' ').replace(/\s+/g, ' ').trim();
     const q = ctx.quotedMessage;
+    const quotedImage = q && policy.content(q).imageMessage;
+    const image = own.imageMessage
+      ? { message: msg }
+      : quotedImage
+        ? { message: { key: { remoteJid: msg.key.remoteJid, id: ctx.stanzaId, participant: ctx.participant, fromMe: false }, message: q } }
+        : null;
+    if (question.length < 2 && !image) return null;
     const quoted = q ? policy.visibleText({ ...q }) : '';
-    return { question, quoted, tagged };
+    return { question, quoted, tagged, image };
+  }
+
+  /** the picture a question is about, as base64 for the AI; null if too big or unreadable */
+  async fetchImage(ref) {
+    if (!ref || !this.downloadMedia) return null;
+    const img = policy.content(ref.message.message).imageMessage;
+    if (!img || Number(img.fileLength || 0) > 5 * 1024 * 1024) return null;
+    try {
+      const buf = await withTimeout(this.downloadMedia(ref.message), 30000);
+      if (!buf || buf.length > 5 * 1024 * 1024) return null;
+      return { mime: /^image\/(jpeg|png|webp)$/.test(img.mimetype || '') ? img.mimetype : 'image/jpeg', data: Buffer.from(buf).toString('base64') };
+    } catch (e) {
+      this.logger.warn({ error: e.message }, 'could not download the picture');
+      return null;
+    }
   }
 
   /** a question to the group in general (auto-answer), not one aimed at a person */
@@ -490,7 +581,15 @@ class Guard {
   async askAi(c) {
     const { msg, chat, sender, meta } = c;
     const t = this.member(meta, sender);
-    const res = await this.teacher.answer({ group: chat, student: t.jid, studentName: msg.pushName, question: c.question, quoted: c.quoted });
+    let image = null;
+    if (c.image) {
+      image = await this.fetchImage(c.image);
+      if (!image) {
+        await this.send(chat, '🤖 I could not open that picture. Send it again (under 5 MB) and tag me in the caption.', { quoted: msg });
+        return { ai: 'no image' };
+      }
+    }
+    const res = await this.teacher.answer({ group: chat, student: t.jid, studentName: msg.pushName, question: c.question, quoted: c.quoted, image });
     if (res.failed) this.logger.warn({ error: res.failed }, 'AI could not answer');
     if (!res.text) return { ai: 'not set up' };
     // Auto-answers stay quiet when limited, so a busy group is not spammed.

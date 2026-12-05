@@ -56,7 +56,7 @@ function setup({ ai = fakeAi([PLAN]), settings = {}, timing = {} } = {}) {
   };
   const config = {
     botName: 'GroupShield', prefix: '.', owners: ['2349999999999'], dryRun: false, thresholds: {},
-    classTiming: { inviteTimeoutMs: 200, partGapMs: 0, revealAfterMs: 0, ...timing }
+    classTiming: { inviteTimeoutMs: 200, partGapMs: 0, quizOpenMs: 40, ...timing }
   };
   const teacher = new Teacher({ config, store, logger: quiet, aiConfig: loadAiConfig({ AI_API_KEY: 'k' }), fetchImpl: ai.fetchImpl });
   const guard = new Guard({ sock, config, store, logger: quiet, commands, teacher, queue: new ActionQueue(quiet, { gapMs: 0 }) });
@@ -92,16 +92,21 @@ test('.teach asks who is online, starts after 3 reactions, and teaches the topic
   assert.equal(x.texts.length, 1, 'not yet: only 2 people');
   await x.react(inviteId, S(3));
   await x.guard.classroom.sessions.get(G)?.done;
-  await wait(20);
+  await x.send('A', S(2)); // answers the quiz
+  await wait(80);          // the quiz closes by itself
   const all = x.texts.map((t) => t.text).join('\n---\n');
-  assert.match(all, /3 people are here. Let's learn \*XSS\*/);
+  assert.match(all, /3 people are here \(\+1 point each\)\. Let's learn \*XSS\*/);
   assert.match(all, /Part 1 of 3: What XSS is\*\n\nXSS lets an attacker run script in \*your\* browser/);
   assert.match(all, /Part 3 of 3: Defend/);
-  assert.deepEqual(x.polls[0].values, ['Output encoding', 'Longer passwords', 'Antivirus']);
+  assert.match(all, /Quick check:\* Best defence against XSS\?\n\nA\) Output encoding\nB\) Longer passwords\nC\) Antivirus/);
   assert.match(all, /That's the class on \*XSS\*/);
-  assert.match(all, /Quiz answer:\* Output encoding/);
+  assert.match(all, /Answer: A\) Output encoding\*/);
   assert.match(x.ai.calls[0].messages[1].content, /live class for the group on: XSS/);
   assert.equal(x.guard.classroom.active(G), null, 'finished');
+  // attendance and points: S(2) attended (+1) and was the fastest correct (+5)
+  assert.equal(x.store.pointsOf(G, S(2)).points, 6);
+  assert.equal(x.store.pointsOf(G, S(1)).classes, 1);
+  assert.deepEqual(x.store.classLog(G)[0].attendees.sort(), [S(1), S(2), S(3)].sort());
 });
 
 test('reactions that do not count: removed, the bot itself, or on another message', async () => {
@@ -190,12 +195,16 @@ test('a reply to a class part is answered as a follow-up', async () => {
 test('the daily class runs the syllabus in order, once a day', async () => {
   const x = setup({ settings: { dailyTime: '18:00', syllabus: 'Networking basics; Linux; Nmap' } });
   x.store.setGlobal('timezone', 'UTC');
-  await x.guard.runSchedules(new Date('2026-12-01T17:59:00Z'));
+  await x.guard.runSchedules(new Date('2026-12-01T17:40:00Z'));
   assert.equal(x.texts.length, 0);
+  await x.guard.runSchedules(new Date('2026-12-01T17:52:00Z'));
+  await x.guard.runSchedules(new Date('2026-12-01T17:55:00Z'));
+  assert.equal(x.texts.length, 1, 'one reminder');
+  assert.match(x.texts[0].text, /Class in 8 minutes: \*Networking basics\*\. Get ready!/);
   await x.guard.runSchedules(new Date('2026-12-01T18:02:00Z'));
   await x.guard.runSchedules(new Date('2026-12-01T18:03:00Z'));
-  assert.equal(x.texts.length, 1);
-  assert.match(x.texts[0].text, /Topic: \*Networking basics \(lesson 1 of 3\)\*/);
+  assert.equal(x.texts.length, 2);
+  assert.match(x.texts[1].text, /Topic: \*Networking basics \(lesson 1 of 3\)\*/);
   x.guard.classroom.end(G);
   await x.guard.runSchedules(new Date('2026-12-02T18:01:00Z'));
   assert.match(x.texts.at(-1).text, /Linux \(lesson 2 of 3\)/);

@@ -15,6 +15,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const SALT = 'groupshield.session.v1';
+const CRITICAL = /^auth:(creds|pre-key|sender-key|app-state-sync-key|lid-mapping)/;
 
 function createCipher(secret) {
   if (!secret) return { seal: (_k, v) => v, open: (_k, v) => v };
@@ -170,7 +171,19 @@ class Storage {
     if (value === null || value === undefined) this.mem.delete(key);
     else this.mem.set(key, value);
     this.dirty.add(key);
-    this._schedule(this.flushMs);
+    // Keys whose loss leaves the bot connected but unable to send or read:
+    // the login itself, one-time pre-keys, and the bot's own group sender keys.
+    if (CRITICAL.test(key)) this.flushSoon();
+    else this._schedule(this.flushMs);
+  }
+
+  /** load again from the backend, replacing what is in memory (after another copy wrote) */
+  async reload() {
+    await this.flush().catch(() => {});
+    const fresh = new Map();
+    for (const [key, stored] of await this.backend.loadAll()) fresh.set(key, this.cipher.open(key, stored));
+    this.mem = fresh;
+    this.dirty.clear();
   }
 
   _schedule(ms) {
