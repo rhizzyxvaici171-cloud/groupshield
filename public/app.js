@@ -377,7 +377,11 @@ function render(s) {
   if (s.error) $('notice').textContent = s.error;
   $('link').hidden = s.status !== 'scan';
   $('me').textContent = s.me ? `+${s.me}` : '';
-  $('unlink').hidden = !['connected', 'connecting', 'replaced', 'banned'].includes(s.status) || !s.me;
+  // Linked: "Unlink WhatsApp". Not linked and no QR code showing (stuck
+  // connecting, refused...): the same button offers a fresh QR code.
+  const stuck = !s.me && ['connecting', 'replaced', 'banned'].includes(s.status);
+  $('unlink').hidden = !(['connected', 'connecting', 'replaced', 'banned'].includes(s.status) && (s.me || stuck));
+  if (!unlinkArmed && !$('unlink').disabled) $('unlink').textContent = s.me ? 'Unlink WhatsApp' : 'Get a new QR code';
   $('qr').hidden = !s.qr;
   if (s.qr) $('qr').src = s.qr;
 
@@ -459,12 +463,13 @@ $('pair-form').addEventListener('submit', async (e) => {
 let unlinkArmed = null;
 $('unlink').addEventListener('click', async () => {
   const btn = $('unlink');
+  const label = btn.textContent;
   if (!unlinkArmed) {
-    btn.textContent = 'Click again to unlink';
+    btn.textContent = 'Click again to confirm';
     btn.classList.add('armed');
     unlinkArmed = setTimeout(() => {
       unlinkArmed = null;
-      btn.textContent = 'Unlink WhatsApp';
+      btn.textContent = label;
       btn.classList.remove('armed');
     }, 5000);
     return;
@@ -472,10 +477,10 @@ $('unlink').addEventListener('click', async () => {
   clearTimeout(unlinkArmed);
   unlinkArmed = null;
   btn.disabled = true;
-  btn.textContent = 'Unlinking…';
+  btn.textContent = 'Working…';
   try {
     const r = await api('unlink', { confirm: 'unlink' });
-    $('notice').textContent = r.remote ? 'WhatsApp unlinked. A new QR code will appear for linking again.' : 'Unlinked here. If the device is still on your phone, remove it under Linked devices.';
+    $('notice').textContent = r.remote ? 'Done. A new QR code will appear in a few seconds.' : 'Done here. A new QR code will appear in a few seconds. If the old device is still on your phone, remove it under Linked devices.';
   } catch (e) {
     $('notice').textContent = e.message;
   }

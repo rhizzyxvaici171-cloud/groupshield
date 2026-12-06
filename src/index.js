@@ -40,6 +40,37 @@ let baileys;
 let storage;
 let retries = 0;
 let replacedTries = 0;
+let versionStale = true; // look the version up again before the next connection
+
+/**
+ * The WhatsApp Web version the bot presents. WhatsApp refuses old versions
+ * (code 405), so it is read from web.whatsapp.com itself, the way the real
+ * page does it. The last version that worked is remembered for when that
+ * lookup fails; the library's built-in version is the last resort.
+ */
+async function whatsappVersion({ fetchLatestWaWebVersion, fetchLatestBaileysVersion }) {
+  const saved = app.store && Array.isArray(app.store.state.waVersion) ? app.store.state.waVersion : null;
+  if (!versionStale && saved) return saved;
+  for (const [source, fn] of [['web.whatsapp.com', fetchLatestWaWebVersion], ['library', fetchLatestBaileysVersion]]) {
+    if (typeof fn !== 'function') continue;
+    try {
+      const r = await withTimeout(fn(), 10000);
+      if (r && r.isLatest && Array.isArray(r.version)) {
+        versionStale = false;
+        if (app.store && String(r.version) !== String(saved)) {
+          app.store.state.waVersion = r.version;
+          app.store.save(true);
+          logger.info({ version: r.version.join('.'), source }, 'WhatsApp Web version');
+        }
+        return r.version;
+      }
+    } catch {
+      /* try the next source */
+    }
+  }
+  if (saved) return saved;
+  return undefined; // the version built into the library
+}
 let reconnectTimer = null;
 let stopping = false;
 
@@ -90,15 +121,12 @@ async function refreshGroups() {
 async function connect() {
   if (stopping) return;
   const { makeWASocket, makeCacheableSignalKeyStore, DisconnectReason, Browsers, fetchLatestBaileysVersion, downloadMediaMessage } = baileys;
-  const auth = createAuthState(storage, baileys);
+  // Writes from this connection count only while it is the current one.
+  let current = null;
+  const auth = createAuthState(storage, baileys, { isActive: () => !current || app.sock === current });
   const libLogger = pino({ level: config.baileysLogLevel, base: undefined }).child({ lib: 'whatsapp' });
 
-  let version;
-  try {
-    ({ version } = await withTimeout(fetchLatestBaileysVersion(), 8000));
-  } catch {
-    /* the version built into Baileys is used */
-  }
+  const version = await whatsappVersion({ fetchLatestWaWebVersion: baileys.fetchLatestWaWebVersion, fetchLatestBaileysVersion });
 
   app.status = auth.state.creds.registered || auth.state.creds.me ? 'connecting' : 'scan';
   const sock = makeWASocket({
@@ -117,6 +145,7 @@ async function connect() {
     msgRetryCounterCache: app.retryCache
   });
   app.sock = sock;
+  current = sock;
   const guard = new Guard({
     sock, config, store: app.store, logger, commands, teacher: app.teacher,
     queue: new ActionQueue(logger),
@@ -168,10 +197,17 @@ async function connect() {
       logger.warn({ code }, 'connection closed');
       if (stopping) return;
       if (code === DisconnectReason.loggedOut) {
-        app.lastError = 'The device was unlinked from WhatsApp. Link it again.';
+        // Logged out from the phone: forget this login and show a new QR code.
+        app.sock = null;           // this connection may not save anything any more
+        storage.readOnly = false;  // and the clearing below must not be skipped
+        app.status = 'connecting';
+        app.lastError = 'The device was unlinked from WhatsApp. A new QR code is coming.';
         app.me = null;
         app.groups = [];
+        app.groupCache.clear();
         await clearAuth(storage);
+        retries = 0;
+        logger.info('logged out from the phone; starting a new link');
         return reconnectSoon(1500);
       }
       if (code === DisconnectReason.forbidden) {
@@ -203,6 +239,11 @@ async function connect() {
       }
       app.status = 'connecting';
       if (code === DisconnectReason.restartRequired) return reconnectSoon(500);
+      if (code === 405) {
+        // WhatsApp refused our version: look up the current one before retrying.
+        versionStale = true;
+        app.lastError = 'WhatsApp asked for a newer version. Updating and retrying.';
+      }
       reconnectSoon(Math.min(60000, 2000 * 2 ** Math.min(retries++, 5)));
     }
   });

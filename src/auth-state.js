@@ -1,13 +1,21 @@
 'use strict';
 
 /** Baileys auth state on top of Storage */
-function createAuthState(storage, baileys) {
+/**
+ * isActive: false once this connection has been replaced or logged out. A
+ * closing connection can still try to save its (now dead) login a moment
+ * later; those writes must not overwrite the fresh login that replaces it.
+ */
+function createAuthState(storage, baileys, { isActive = () => true } = {}) {
   const { initAuthCreds, BufferJSON, proto } = baileys;
   const read = (key) => {
     const raw = storage.get(key);
     return raw === null ? null : JSON.parse(raw, BufferJSON.reviver);
   };
-  const write = (key, value) => storage.set(key, value ? JSON.stringify(value, BufferJSON.replacer) : null);
+  const write = (key, value) => {
+    if (!isActive()) return;
+    storage.set(key, value ? JSON.stringify(value, BufferJSON.replacer) : null);
+  };
 
   const creds = read('auth:creds') || initAuthCreds();
   return {

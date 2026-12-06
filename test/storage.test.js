@@ -88,3 +88,20 @@ test('settings are validated', () => {
   assert.equal(cleanSetting('__proto__', true), undefined);
   assert.equal(cleanSetting('constructor', true), undefined);
 });
+
+test('a logged-out connection cannot write its dead login back', async () => {
+  const baileys = await import('@whiskeysockets/baileys');
+  const mem = new Map();
+  const storage = { get: (k) => (mem.has(k) ? mem.get(k) : null), set: (k, v) => (v === null ? mem.delete(k) : mem.set(k, v)), keys: (p) => [...mem.keys()].filter((k) => k.startsWith(p)), flush: async () => {} };
+  let active = true;
+  const old = createAuthState(storage, baileys, { isActive: () => active });
+  await old.saveCreds();
+  assert.ok(mem.has('auth:creds'));
+  active = false;                 // replaced: logged out from the phone
+  await clearAuth(storage);       // the login is wiped for a fresh QR code
+  await old.saveCreds();          // the old connection tries to save once more
+  await old.state.keys.set({ session: { x: new Uint8Array([1]) } });
+  assert.equal(mem.size, 0, 'nothing came back');
+  const fresh = createAuthState(storage, baileys);
+  assert.equal(fresh.state.creds.registered, false, 'the next connection starts a new link');
+});
