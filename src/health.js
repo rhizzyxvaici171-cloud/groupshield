@@ -74,6 +74,8 @@ class Health {
     this.lastReconnect = null; // { at, reason }
     this.decryptFails = [];   // times of messages the bot could not decrypt
     this.aiError = null;      // { at, message }
+    this.waVersion = '';      // the WhatsApp Web version presented
+    this.lastClose = null;    // { at, code } of the last dropped connection
   }
 
   connected() {
@@ -112,7 +114,9 @@ class Health {
       reconnects: this.reconnects,
       lastReconnect: this.lastReconnect,
       decryptFailsHour: this.decryptFails.filter((t) => now - t < 60 * 60000).length,
-      aiError: this.aiError
+      aiError: this.aiError,
+      waVersion: this.waVersion,
+      lastClose: this.lastClose
     };
   }
 }

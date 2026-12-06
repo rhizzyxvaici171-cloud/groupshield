@@ -500,6 +500,12 @@ function ago(ts, now) {
   return `${Math.round(s / 86400)} days ago`;
 }
 
+/** what WhatsApp's disconnect codes mean */
+const CLOSE_CODES = {
+  401: 'logged out from the phone', 403: 'account refused by WhatsApp', 405: 'WhatsApp refused this version',
+  408: 'connection timed out', 428: 'connection lost', 440: 'another copy took over', 500: 'bad session', 503: 'WhatsApp unavailable', 515: 'normal restart'
+};
+
 function renderHealth(s) {
   const h = s.health;
   $('reconnect').hidden = !h || !s.me;
@@ -517,6 +523,7 @@ function renderHealth(s) {
     [good(s.keepAwake || !h.hosted), 'Keep awake', s.keepAwake ? 'on' : h.hosted ? 'off' : 'not needed here'],
     [good(h.decryptFailsHour < 5), 'Unreadable messages', h.decryptFailsHour ? `${h.decryptFailsHour} in the last hour` : 'none'],
     ['🔁', 'Automatic reconnects', h.reconnects ? `${h.reconnects}, last ${ago(h.lastReconnect.at, now)} (${h.lastReconnect.reason})` : 'none needed'],
+    [good(!h.lastClose || h.lastClose.code !== 405), 'WhatsApp version', `${h.waVersion || 'not chosen yet'}${h.lastClose ? ` · last drop ${ago(h.lastClose.at, now)}, code ${h.lastClose.code}${CLOSE_CODES[h.lastClose.code] ? ` (${CLOSE_CODES[h.lastClose.code]})` : ''}` : ''}`],
     [good(!h.aiError || now - h.aiError.at > 3600000), 'AI teacher', h.aiError && now - h.aiError.at < 3600000 ? `last problem ${ago(h.aiError.at, now)}: ${h.aiError.message}` : 'no problems in the last hour']
   ];
   $('health').replaceChildren(...rows.map(([icon, k, v]) => el('div', { className: 'hrow' }, el('span', { textContent: icon }), el('b', { textContent: k }), el('span', { textContent: v }))));

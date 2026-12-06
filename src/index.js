@@ -48,7 +48,20 @@ let versionStale = true; // look the version up again before the next connection
  * page does it. The last version that worked is remembered for when that
  * lookup fails; the library's built-in version is the last resort.
  */
-async function whatsappVersion({ fetchLatestWaWebVersion, fetchLatestBaileysVersion }) {
+// Accepted by WhatsApp on 2026-12-06. Newer than the library's built-in one,
+// which WhatsApp refuses; used when web.whatsapp.com cannot be reached.
+const KNOWN_GOOD_VERSION = [2, 3000, 1057620564];
+
+async function whatsappVersion(fetchers) {
+  const v = await pickVersion(fetchers);
+  app.health.waVersion = v.join('.');
+  return v;
+}
+
+async function pickVersion({ fetchLatestWaWebVersion, fetchLatestBaileysVersion }) {
+  // WA_VERSION=2.3000.1234567890 pins it by hand, if WhatsApp ever moves on again.
+  const pinned = /^(\d+)\.(\d+)\.(\d+)$/.exec(process.env.WA_VERSION || '');
+  if (pinned) return pinned.slice(1).map(Number);
   const saved = app.store && Array.isArray(app.store.state.waVersion) ? app.store.state.waVersion : null;
   if (!versionStale && saved) return saved;
   for (const [source, fn] of [['web.whatsapp.com', fetchLatestWaWebVersion], ['library', fetchLatestBaileysVersion]]) {
@@ -68,8 +81,10 @@ async function whatsappVersion({ fetchLatestWaWebVersion, fetchLatestBaileysVers
       /* try the next source */
     }
   }
-  if (saved) return saved;
-  return undefined; // the version built into the library
+  logger.warn('could not look up the WhatsApp Web version; using the last known good one');
+  // The newer of what we saved and what is known to work.
+  if (saved && Number(saved[2]) >= KNOWN_GOOD_VERSION[2]) return saved;
+  return KNOWN_GOOD_VERSION;
 }
 let reconnectTimer = null;
 let stopping = false;
@@ -194,7 +209,8 @@ async function connect() {
       const code = u.lastDisconnect?.error?.output?.statusCode || 0;
       app.guard = null;
       app.qr = null;
-      logger.warn({ code }, 'connection closed');
+      logger.warn({ code, version: app.health.waVersion }, 'connection closed');
+      app.health.lastClose = { at: Date.now(), code };
       if (stopping) return;
       if (code === DisconnectReason.loggedOut) {
         // Logged out from the phone: forget this login and show a new QR code.
