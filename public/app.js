@@ -519,6 +519,8 @@ function renderHealth(s) {
     [good(connected), 'WhatsApp', connected ? `connected since ${ago(h.connectedAt, now)}` : STATUS[s.status] || s.status],
     [good(!connected || probeOk || now - h.connectedAt < 4 * 60000), 'Health check', h.lastProbe ? `WhatsApp answered ${ago(h.lastProbe, now)}` : 'first check within 2 minutes'],
     ['📥', 'Last message received', ago(h.lastIn, now)],
+    [good(!connected || (h.activeAt && !h.activeError)), 'Receiving', !connected ? 'not connected' : h.activeError ? `WhatsApp did not accept 'active': ${h.activeError}` : h.activeAt ? `marked active ${ago(h.activeAt, now)}` : 'checking'],
+    [good(h.preKeys === null || h.preKeys === undefined || h.preKeys >= 30), 'Pre-keys on WhatsApp', h.preKeys === null || h.preKeys === undefined ? 'checking' : `${h.preKeys}${h.preKeysUploadedAt ? ` (topped up ${ago(h.preKeysUploadedAt, now)})` : ''}`],
     [good(!(h.waitingSince && h.waiting >= 3 && now - h.waitingSince > 2 * 60000)), 'Incoming line', h.waitingSince && h.waiting >= 3 ? `${h.waiting} messages waiting, the oldest arrived ${ago(h.waitingSince, now)}` : 'moving'],
     ['🙈', 'Skipped groups', s.switches && s.switches.allGroups ? 'none: reading every group' : `${h.ignored || 0} messages from groups where the bot is not admin, skipped unread`],
     [good(h.sendFailures < 2), 'Last message sent', `${ago(h.lastOut, now)}${h.sendFailures ? ` (${h.sendFailures} failed in a row)` : ''}`],

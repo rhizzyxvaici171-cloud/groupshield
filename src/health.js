@@ -78,6 +78,11 @@ class Health {
     this.lastClose = null;    // { at, code } of the last dropped connection
     this.waitingCount = 0;
     this.waitingSince = 0;    // a message arrived from WhatsApp and has not come out decrypted yet
+    this.preKeys = null;      // pre-keys left on WhatsApp's server
+    this.preKeysUploadedAt = 0;
+    this.activeAt = 0;        // last time WhatsApp accepted 'this device is active'
+    this.activeError = '';
+    this.receiveCheckAt = 0;
     this.ignoredCount = 0;    // messages from groups the bot does not look after, dropped unread
   }
 
@@ -149,6 +154,10 @@ class Health {
       aiError: this.aiError,
       waVersion: this.waVersion,
       lastClose: this.lastClose,
+      preKeys: this.preKeys,
+      preKeysUploadedAt: this.preKeysUploadedAt,
+      activeAt: this.activeAt,
+      activeError: this.activeError,
       waitingSince: this.waitingSince,
       waiting: this.waitingCount,
       ignored: this.ignoredCount

@@ -164,7 +164,12 @@ async function connect() {
     auth: { creds: auth.state.creds, keys: makeCacheableSignalKeyStore(auth.state.keys, libLogger) },
     browser: Browsers.ubuntu('Chrome'),
     syncFullHistory: false,
-    shouldSyncHistoryMessage: () => false,
+    // No old chats, but the two small syncs that carry who-is-who (phone
+    // number <-> private id). Without them the library warns of broken
+    // sessions, and messages from hidden-number groups can fail.
+    shouldSyncHistoryMessage: ({ syncType }) => syncType === baileys.proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP || syncType === baileys.proto.HistorySync.HistorySyncType.PUSH_NAME,
+    // Not 'online': on a personal number that would keep the owner shown
+    // online all day and silence the phone's notifications.
     markOnlineOnConnect: false,
     // Without this every message to a group asks WhatsApp for the member
     // list first; WhatsApp rate-limits that and sends start failing.
@@ -229,6 +234,7 @@ async function connect() {
       app.health.connected();
       app.me = ids.phoneOf(ids.selfIds(sock));
       logger.info('connected to WhatsApp');
+      await ensureReceiving(sock);
       await refreshGroups();
     }
     if (u.connection === 'close') {
@@ -298,9 +304,45 @@ async function connect() {
  */
 const STUCK_MS = 5 * 60000;
 
+/**
+ * What WhatsApp needs before it delivers messages to a linked device:
+ *  - the device must say it is active. The library sends this once at login
+ *    and never again if that one request fails; the device then stays
+ *    connected, answers pings and can send, but receives nothing.
+ *  - its pre-keys must be on WhatsApp's server. Other phones take one to start
+ *    talking to the device; when they run out, they quietly leave it out.
+ * Checked at every connection and every 30 minutes.
+ */
+async function ensureReceiving(sock) {
+  if (!sock || app.sock !== sock) return;
+  app.health.receiveCheckAt = Date.now();
+  try {
+    const res = await withTimeout(sock.query({ tag: 'iq', attrs: { to: 's.whatsapp.net', xmlns: 'encrypt', type: 'get' }, content: [{ tag: 'count', attrs: {} }] }), 20000);
+    const n = Number(baileys.getBinaryNodeChild(res, 'count')?.attrs?.value);
+    app.health.preKeys = Number.isFinite(n) ? n : null;
+    if (Number.isFinite(n) && n < 30) {
+      logger.warn({ preKeys: n }, 'few pre-keys on the server; uploading more');
+      await withTimeout(sock.uploadPreKeys(n === 0 ? 812 : 200), 45000);
+      app.health.preKeys = n + (n === 0 ? 812 : 200);
+      app.health.preKeysUploadedAt = Date.now();
+    }
+  } catch (e) {
+    logger.warn({ error: e.message }, 'could not check pre-keys');
+  }
+  try {
+    await withTimeout(sock.query({ tag: 'iq', attrs: { to: 's.whatsapp.net', xmlns: 'passive', type: 'set' }, content: [{ tag: 'active', attrs: {} }] }), 20000);
+    app.health.activeAt = Date.now();
+    app.health.activeError = '';
+  } catch (e) {
+    app.health.activeError = e.message;
+    logger.warn({ error: e.message }, 'could not tell WhatsApp the bot is active');
+  }
+}
+
 async function watchdog() {
   const sock = app.sock;
   if (!sock || app.status !== 'connected') return;
+  if (Date.now() - (app.health.receiveCheckAt || 0) > 30 * 60000) await ensureReceiving(sock);
   try {
     await withTimeout(sock.query({ tag: 'iq', attrs: { to: 's.whatsapp.net', type: 'get', xmlns: 'w:p' }, content: [{ tag: 'ping', attrs: {} }] }), 20000);
     app.health.lastProbe = Date.now();
