@@ -311,7 +311,8 @@ class Guard {
         if (late >= 0 && late <= 60 && this.store.claimSchedule(jid, 'weekly', clock.day)) await this.studentOfTheWeek(jid);
       }
       // 10 minutes before the daily class, a heads-up so people come online.
-      if (s.dailyTime && s.dailyOn && s.reminders && s.syllabus.length) {
+      const dailyRuns = s.dailyTime && s.dailyOn && s.syllabus.length && (!s.dailyUntil || clock.day <= s.dailyUntil);
+      if (dailyRuns && s.reminders) {
         const until = toMinutes(s.dailyTime) - clock.minutes;
         if (until > 0 && until <= 10 && this.store.claimSchedule(jid, 'remind', clock.day)) {
           await this.send(jid, `⏰ Class in ${until} minute${until === 1 ? '' : 's'}: *${this.store.peekTopic(jid)}*. Get ready!`);
@@ -319,7 +320,7 @@ class Guard {
       }
       // The daily class: the next topic from the syllabus, at the set time.
       // Up to an hour late still counts, in case the host was restarting.
-      if (s.dailyTime && s.dailyOn && s.syllabus.length && !this.classroom.active(jid)) {
+      if (dailyRuns && !this.classroom.active(jid)) {
         const late = clock.minutes - toMinutes(s.dailyTime);
         if (late >= 0 && late <= 60 && this.store.claimSchedule(jid, 'lesson', clock.day)) {
           const next = this.store.nextTopic(jid);

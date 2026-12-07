@@ -494,12 +494,17 @@ def('classsize', 'admin', 'AI teacher', 'number - reactions needed to start', as
   if (!x.store.set(x.chat, 'classMin', Number(x.arg))) return x.reply(`Use ${x.p}classsize 3 (1 to 50). Now: ${x.s.classMin}`);
   return x.reply(`✅ A class starts when ${x.arg} ${x.arg === '1' ? 'person reacts' : 'people react'}.`);
 });
-def('daily', 'admin', 'AI teacher', '18:00 or off - a class every day from the syllabus', async (x) => {
-  const v = x.arg === 'off' ? '' : x.arg;
-  if (!x.store.set(x.chat, 'dailyTime', v)) return x.reply(`Use ${x.p}daily 18:00 (24-hour time) or ${x.p}daily off`);
+def('daily', 'admin', 'AI teacher', '18:00 [until 2027-01-06] or off - a class every day from the syllabus', async (x) => {
+  const usage = `Use ${x.p}daily 18:00, ${x.p}daily 18:00 until 2027-01-06, or ${x.p}daily off`;
+  const [time = '', word, date] = x.rest.split(/\s+/);
+  const v = time.toLowerCase() === 'off' ? '' : time;
+  if (word && (word.toLowerCase() !== 'until' || !date)) return x.reply(usage);
+  if (!x.store.set(x.chat, 'dailyTime', v)) return x.reply(usage);
+  if (!x.store.set(x.chat, 'dailyUntil', v ? date || '' : '')) return x.reply(usage);
   if (!v) return x.reply('⏰ Daily class is off.');
   const extra = x.s.syllabus.length ? '' : `\nAdd topics first: ${x.p}syllabus Topic one; Topic two; Topic three`;
-  return x.reply(`⏰ Every day at ${v} (${x.store.state.timezone}) I'll start a class on the next syllabus topic.${extra}`);
+  const end = date ? `, until ${date},` : '';
+  return x.reply(`⏰ Every day at ${v} (${x.store.state.timezone})${end} I'll start a class on the next syllabus topic.${extra}`);
 });
 def('syllabus', 'admin', 'AI teacher', 'topic; topic; topic - the daily class order', async (x) => {
   if (!x.rest) {

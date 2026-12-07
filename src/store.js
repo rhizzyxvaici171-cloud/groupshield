@@ -33,6 +33,7 @@ const GROUP_DEFAULTS = {
   pictureQuestions: true, // students may ask about pictures
   studentCommands: true, // .leaderboard, .points, .summary for students
   dailyTime: '',
+  dailyUntil: '',        // last day of the daily class (YYYY-MM-DD), '' = no end
   syllabus: [],
   rules: '',
   words: [],
@@ -89,6 +90,7 @@ function cleanSetting(name, value) {
     return list.map((t) => String(t).trim().slice(0, 120)).filter((t) => t.length >= 2).slice(0, 100);
   }
   if (name === 'autoClose' || name === 'autoOpen' || name === 'dailyTime') return value === '' || TIME.test(value) ? value : undefined;
+  if (name === 'dailyUntil') return value === '' || (/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))) ? value : undefined;
   if (name === 'nudgeTime' || name === 'removeTime') return TIME.test(value) ? value : undefined;
   if (Object.hasOwn(BOUNDS, name)) {
     const n = Number(value);

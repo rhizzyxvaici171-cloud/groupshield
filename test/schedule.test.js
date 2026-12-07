@@ -160,3 +160,12 @@ test('keep-awake visits the bot\'s own address, and is off without one', async (
   assert.equal(loadConfig({ RENDER_EXTERNAL_URL: 'https://x.onrender.com' }).keepAwakeUrl, 'https://x.onrender.com');
   assert.equal(loadConfig({ RENDER_EXTERNAL_URL: 'https://x.onrender.com', KEEP_AWAKE: '0' }).keepAwakeUrl, '');
 });
+
+test('the daily class stops after its last day', () => {
+  const { Store } = require('../src/store');
+  const mem = new Map();
+  const store = new Store({ get: (k) => (mem.has(k) ? mem.get(k) : null), set: (k, v) => mem.set(k, v), keys: () => [], flushSoon: () => {} });
+  assert.equal(store.set('g@g.us', 'dailyUntil', '2027-01-06'), true);
+  assert.equal(store.set('g@g.us', 'dailyUntil', '6/1/2027'), false);
+  assert.equal(store.set('g@g.us', 'dailyUntil', ''), true);
+});

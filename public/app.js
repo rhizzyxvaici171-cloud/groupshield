@@ -33,7 +33,7 @@ const SECTIONS = [
   ['Classes', [
     ['studentClasses', 'Students can ask for a class', '"@bot teach us XSS", up to 3 a day.'],
     ['reminders', 'Reminder 10 minutes before a class'],
-    ['dailyOn', 'Daily class', 'The next syllabus topic, every day.', ['dailyTime', 'syllabus']],
+    ['dailyOn', 'Daily class', 'The next syllabus topic, every day.', ['dailyTime', 'dailyUntil', 'syllabus']],
     ['weeklyChampion', 'Student of the week', 'Sundays at 18:00.']
   ], ['classMin']],
   ['Inactive members', [
@@ -53,7 +53,7 @@ const FIELDS = {
   warnLimit: ['number', 'Warnings before removal'], classMin: ['number', 'Reactions needed to start a class'],
   inactiveDays: ['number', 'Days of silence per step'],
   nudgeTime: ['time', 'Check and remind at'], removeTime: ['time', 'Remove warned members at'],
-  autoClose: ['time', 'Close at'], autoOpen: ['time', 'Open at'], dailyTime: ['time', 'Class at'],
+  autoClose: ['time', 'Close at'], autoOpen: ['time', 'Open at'], dailyTime: ['time', 'Class at'], dailyUntil: ['date', 'Last class on (empty: no end)'],
   aiTopic: ['text', 'Subject of this group', 'e.g. Ethical Hacking'],
   allowedCodes: ['text', 'Allowed country codes', '234, 233'],
   words: ['area', 'Words (comma separated)', 'scam, idiot'],
@@ -259,6 +259,9 @@ function fieldFor(g, name, bounds) {
     input.addEventListener('change', () => save(g.id, name, Number(input.value)));
   } else if (type === 'time') {
     input = el('input', { type: 'time', value: s[name] });
+    input.addEventListener('change', () => save(g.id, name, input.value));
+  } else if (type === 'date') {
+    input = el('input', { type: 'date', value: s[name] });
     input.addEventListener('change', () => save(g.id, name, input.value));
   } else if (type === 'area') {
     const value = name === 'words' ? s.words.join(', ') : name === 'syllabus' ? s.syllabus.join('\n') : s[name];

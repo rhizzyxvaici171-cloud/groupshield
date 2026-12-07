@@ -55,7 +55,7 @@ Every answer starts with 🤖, and the AI never claims to be you, so students al
 
 - **You start one:** `.teach SQL injection`. The bot asks *"Who is online? React to this message"*. When enough people react (3 by default, `.classsize 4` to change), it teaches the topic in 3 to 5 short parts about a minute apart, posts a quiz poll, and reveals the answer a few minutes later. Students can ask questions during the class by tagging the bot or replying to any part. If not enough people react within 20 minutes, the class is postponed. `.start` begins at once, and `.endclass` stops it.
 - **Students ask for one:** any day, a student tags the bot with *"teach us XSS"*, *"can you explain port scanning"* or *"give us a class on Linux"*, and the same who-is-online flow starts. There is one class at a time, and students can start up to 3 a day. Turn this off with `.studentclasses off`.
-- **Daily class:** `.syllabus Networking basics; Linux; Nmap; Web basics` sets the order, and `.daily 18:00` starts a class on the next topic every day at that time (`.timezone Africa/Lagos` first).
+- **Daily class:** `.syllabus Networking basics; Linux; Nmap; Web basics` sets the order, and `.daily 18:00` starts a class on the next topic every day at that time (`.timezone Africa/Lagos` first). `.daily 18:00 until 2027-01-06` stops it after that day; on the dashboard it is *Last class on*.
 - **From the dashboard:** each group card has a **Classes** box. Type a topic and either click **Start now** or pick a date and time and click **Schedule**. Untick *Ask who is online first* to start without waiting for reactions. Running and upcoming classes are listed with **Start now**, **End** and **Cancel**.
 - **Everything switches on by itself:** when a class starts (dashboard, `.teach`, daily or scheduled), the AI teacher and auto-answer are turned on for that group, so students can ask questions during the class. A scheduled class up to an hour late, for example after a restart, still starts. One missed by more than an hour is skipped, and you get a message.
 - **Auto-answer:** `.autoanswer on` makes the bot answer any student message that looks like a question, with no tag needed. It skips replies to other people, messages that tag someone, and the teacher's own messages, and stays silent when a student hits a limit.
@@ -225,7 +225,7 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 130 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 131 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
 
