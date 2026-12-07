@@ -519,6 +519,8 @@ function renderHealth(s) {
     [good(connected), 'WhatsApp', connected ? `connected since ${ago(h.connectedAt, now)}` : STATUS[s.status] || s.status],
     [good(!connected || probeOk || now - h.connectedAt < 4 * 60000), 'Health check', h.lastProbe ? `WhatsApp answered ${ago(h.lastProbe, now)}` : 'first check within 2 minutes'],
     ['📥', 'Last message received', ago(h.lastIn, now)],
+    [good(!connected || now - Math.max(h.lastFrameAt || 0, h.connectedAt || 0) < 30 * 60000), 'WhatsApp delivering', h.lastFrameAt ? `last delivery from any chat ${ago(h.lastFrameAt, now)}` : 'nothing delivered yet'],
+    ['🧾', 'Unanswered notices', Object.keys(h.unhandled || {}).length ? Object.entries(h.unhandled).map(([k, v]) => `${k} ×${v.n}`).join(', ') + ' (now answered)' : 'none'],
     [good(!connected || (h.activeAt && !h.activeError)), 'Receiving', !connected ? 'not connected' : h.activeError ? `WhatsApp did not accept 'active': ${h.activeError}` : h.activeAt ? `marked active ${ago(h.activeAt, now)}` : 'checking'],
     [good(h.preKeys === null || h.preKeys === undefined || h.preKeys >= 30), 'Pre-keys on WhatsApp', h.preKeys === null || h.preKeys === undefined ? 'checking' : `${h.preKeys}${h.preKeysUploadedAt ? ` (topped up ${ago(h.preKeysUploadedAt, now)})` : ''}`],
     [good(!(h.waitingSince && h.waiting >= 3 && now - h.waitingSince > 2 * 60000)), 'Incoming line', h.waitingSince && h.waiting >= 3 ? `${h.waiting} messages waiting, the oldest arrived ${ago(h.waitingSince, now)}` : 'moving'],

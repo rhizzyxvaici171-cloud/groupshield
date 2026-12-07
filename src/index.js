@@ -185,9 +185,25 @@ async function connect() {
     }
   });
   // Every message WhatsApp delivers, before decrypting. Compared with what
-  // comes out decrypted, it shows when the line of incoming messages is stuck.
+  // comes out decrypted, it shows when the line of incoming messages is stuck;
+  // counting skipped groups too, it shows whether WhatsApp delivers at all.
   sock.ws.on('CB:message', (node) => {
-    if (app.sock === sock && !ignoreChat(node?.attrs?.from)) app.health.arrived();
+    if (app.sock !== sock) return;
+    app.health.lastFrameAt = Date.now();
+    if (!ignoreChat(node?.attrs?.from)) app.health.arrived();
+  });
+  // Stanzas the library has no handler for get no reply, and WhatsApp ends
+  // the connection over an unanswered one (code 500, quoting e.g. a contact's
+  // status update). Answer them the way WhatsApp Web does, and note them.
+  sock.ws.on('frame', (node) => {
+    if (app.sock !== sock || !node || node instanceof Uint8Array || HANDLED_TAGS.has(node.tag)) return;
+    const { id, from, type, participant } = node.attrs || {};
+    app.health.unhandled(node.tag, type);
+    if (!id || !from) return;
+    const ack = { tag: 'ack', attrs: { id, to: from, class: node.tag } };
+    if (type) ack.attrs.type = type;
+    if (participant) ack.attrs.participant = participant;
+    sock.sendNode(ack).catch(() => {});
   });
   app.sock = sock;
   current = sock;
@@ -303,6 +319,13 @@ async function connect() {
  * a ping, and treats a run of failed sends as a dead connection too.
  */
 const STUCK_MS = 5 * 60000;
+// stanza tags the library itself answers
+const HANDLED_TAGS = new Set(['message', 'receipt', 'notification', 'call', 'ack', 'iq', 'ib', 'success', 'failure', 'stream:error', 'xmlstreamend', 'presence', 'chatstate', 'handshake']);
+// Nothing at all delivered for this long, in any chat, means WhatsApp has
+// stopped delivering to this device. A reconnect is tried first; if that
+// brings nothing either, the whole bot restarts, which is what restores it.
+const SILENT_MS = 30 * 60000;
+let silentReconnectAt = 0;
 
 /**
  * What WhatsApp needs before it delivers messages to a linked device:
@@ -356,6 +379,17 @@ async function watchdog() {
   // Messages keep arriving but none come out: the line is stuck. Sending
   // still works then, so nothing else notices; a fresh connection clears it.
   if (app.health.stuckMs() > STUCK_MS && app.sock === sock) return forceReconnect('incoming messages were stuck');
+  const now = Date.now();
+  const lastHeard = Math.max(app.health.lastFrameAt || 0, app.health.connectedAt || 0);
+  if (now - lastHeard > SILENT_MS && app.sock === sock) {
+    if (!silentReconnectAt || now - silentReconnectAt > 3 * SILENT_MS) {
+      silentReconnectAt = now;
+      return forceReconnect('WhatsApp delivered nothing for 30 minutes');
+    }
+    logger.warn('still nothing delivered after reconnecting; restarting the bot');
+    app.health.reconnecting('restart: nothing delivered');
+    return shutdown('silent', 1);
+  }
 }
 
 async function requestPairingCode(phone) {
@@ -414,7 +448,7 @@ async function reconnectWhatsApp() {
   return { ok: true };
 }
 
-async function shutdown(signal) {
+async function shutdown(signal, exitCode = 0) {
   if (stopping) return;
   stopping = true;
   logger.info({ signal }, 'stopping');
@@ -430,7 +464,7 @@ async function shutdown(signal) {
     /* nothing to save yet */
   }
   await withTimeout(storage.close(), 10000).catch(() => {});
-  process.exit(0);
+  process.exit(exitCode); // a non-zero code makes the host start it again
 }
 
 async function main() {

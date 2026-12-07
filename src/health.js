@@ -83,6 +83,8 @@ class Health {
     this.activeAt = 0;        // last time WhatsApp accepted 'this device is active'
     this.activeError = '';
     this.receiveCheckAt = 0;
+    this.lastFrameAt = 0;     // last message WhatsApp delivered, from any chat, even skipped
+    this.unhandledSeen = {};  // stanzas the library does not answer: 'tag/type' -> { n, at }
     this.ignoredCount = 0;    // messages from groups the bot does not look after, dropped unread
   }
 
@@ -107,6 +109,15 @@ class Health {
    */
   stuckMs(now = Date.now()) {
     return this.waitingSince && this.waitingCount >= 3 ? now - this.waitingSince : 0;
+  }
+
+  unhandled(tag, type, now = Date.now()) {
+    const k = `${tag}${type ? `/${type}` : ''}`;
+    const e = (this.unhandledSeen[k] ||= { n: 0, at: 0 });
+    e.n++;
+    e.at = now;
+    const keys = Object.keys(this.unhandledSeen);
+    if (keys.length > 20) delete this.unhandledSeen[keys[0]];
   }
 
   ignored() {
@@ -158,6 +169,8 @@ class Health {
       preKeysUploadedAt: this.preKeysUploadedAt,
       activeAt: this.activeAt,
       activeError: this.activeError,
+      lastFrameAt: this.lastFrameAt,
+      unhandled: this.unhandledSeen,
       waitingSince: this.waitingSince,
       waiting: this.waitingCount,
       ignored: this.ignoredCount

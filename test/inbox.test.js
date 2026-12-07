@@ -72,3 +72,15 @@ test('busy groups do not rewrite the whole state on every message', () => {
   store.setWatched(['a@g.us', 'b@g.us']);
   assert.equal(writes, 3, 'the same admin list is not written again');
 });
+
+test('stanzas the library leaves unanswered are counted', () => {
+  const h = new Health();
+  h.unhandled('status', 'media');
+  h.unhandled('status', 'media');
+  h.unhandled('status', 'text');
+  const u = h.snapshot().unhandled;
+  assert.equal(u['status/media'].n, 2);
+  assert.equal(u['status/text'].n, 1);
+  for (let i = 0; i < 30; i++) h.unhandled(`t${i}`);
+  assert.ok(Object.keys(h.snapshot().unhandled).length <= 20, 'kept small');
+});

@@ -105,6 +105,8 @@ A WhatsApp bot can look connected while nothing gets through. GroupShield guards
 - **Only the groups it looks after are read.** A personal number can sit in a hundred groups or more. WhatsApp's library decrypts every message one at a time, and on a small free server the line grows faster than it moves, so your `.ping` waits behind thousands of strangers' messages while scheduled jobs still run. So the bot reads direct chats, groups where it is an admin, and groups you have set up (changed a setting or planned a class); everything else is dropped unread. The admin list is refreshed every 20 minutes. Turn on **Read every group** (`.allgroups on`) to read them all anyway.
 - **It makes sure WhatsApp delivers to it.** A linked device only receives messages after telling WhatsApp it is active, and only while its pre-keys (what other phones need to start talking to it) are on WhatsApp's server. The library does both once at login and never retries; the bot checks both at every connection and every 30 minutes, says 'active' again, and uploads more pre-keys when they run low. The Connection panel shows both.
 - **The who-is-who sync stays on.** Old chats are not downloaded, but the small sync that links phone numbers to WhatsApp's private ids is kept; turning it off makes sessions break.
+- **Every notice from WhatsApp is answered.** The library has no handler for some notices (for example the one that comes with a contact's status update) and never answers them; WhatsApp then drops the connection (code 500). The bot answers those itself, and the Connection panel lists which ones it saw.
+- **Silence is noticed.** If WhatsApp delivers nothing at all, from any chat, for 30 minutes, the bot reconnects; if that brings nothing either, it restarts itself (the host starts it again).
 - **A stuck line is noticed.** If messages keep arriving from WhatsApp but none come out decrypted for 5 minutes, it reconnects by itself.
 - **Busy groups do not slow it down:** activity counts are saved together every few seconds instead of on every message.
 
@@ -223,7 +225,7 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 129 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 130 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
 
