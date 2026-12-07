@@ -76,10 +76,42 @@ class Health {
     this.aiError = null;      // { at, message }
     this.waVersion = '';      // the WhatsApp Web version presented
     this.lastClose = null;    // { at, code } of the last dropped connection
+    this.waitingCount = 0;
+    this.waitingSince = 0;    // a message arrived from WhatsApp and has not come out decrypted yet
+    this.ignoredCount = 0;    // messages from groups the bot does not look after, dropped unread
+  }
+
+  /** WhatsApp delivered a message the bot reads */
+  arrived(now = Date.now()) {
+    if (!this.waitingSince) {
+      this.waitingSince = now;
+      this.waitingCount = 0;
+    }
+    this.waitingCount++;
+  }
+
+  /** a message came out the other end; the line is moving */
+  processed() {
+    this.waitingSince = 0;
+    this.waitingCount = 0;
+  }
+
+  /**
+   * How long messages have been arriving without any coming out. A single
+   * message can legitimately produce nothing, so it takes a few.
+   */
+  stuckMs(now = Date.now()) {
+    return this.waitingSince && this.waitingCount >= 3 ? now - this.waitingSince : 0;
+  }
+
+  ignored() {
+    this.ignoredCount++;
   }
 
   connected() {
     this.connectedAt = Date.now();
+    this.waitingSince = 0;
+    this.waitingCount = 0;
     this.probeFailures = 0;
     this.sendFailures = 0;
   }
@@ -116,7 +148,10 @@ class Health {
       decryptFailsHour: this.decryptFails.filter((t) => now - t < 60 * 60000).length,
       aiError: this.aiError,
       waVersion: this.waVersion,
-      lastClose: this.lastClose
+      lastClose: this.lastClose,
+      waitingSince: this.waitingSince,
+      waiting: this.waitingCount,
+      ignored: this.ignoredCount
     };
   }
 }

@@ -138,7 +138,8 @@ function controlCard(s) {
       row('reportOn', 'Evening report to me', 'Classes, attendance, top students, what protection caught.', el('label', {}, 'Send at', report)),
       row('learnStyle', 'Learn my writing style', 'The AI copies how you write from your messages in the groups.'),
       row('dryRun', 'Test mode', 'Detects and logs everything, but deletes and removes nothing. Good for a first day.'),
-      row('blockAttackers', 'Block attackers', 'Also blocks people who send critical crash messages, on the linked number.')));
+      row('blockAttackers', 'Block attackers', 'Also blocks people who send critical crash messages, on the linked number.'),
+      row('allGroups', 'Read every group', 'Off: the bot reads only groups where it is an admin, and groups you have set up here; the rest are skipped unread so your commands are answered fast. On: every group, which can make the bot slow on a free server.')));
 }
 
 async function saveAi(name, value) {
@@ -518,6 +519,8 @@ function renderHealth(s) {
     [good(connected), 'WhatsApp', connected ? `connected since ${ago(h.connectedAt, now)}` : STATUS[s.status] || s.status],
     [good(!connected || probeOk || now - h.connectedAt < 4 * 60000), 'Health check', h.lastProbe ? `WhatsApp answered ${ago(h.lastProbe, now)}` : 'first check within 2 minutes'],
     ['📥', 'Last message received', ago(h.lastIn, now)],
+    [good(!(h.waitingSince && h.waiting >= 3 && now - h.waitingSince > 2 * 60000)), 'Incoming line', h.waitingSince && h.waiting >= 3 ? `${h.waiting} messages waiting, the oldest arrived ${ago(h.waitingSince, now)}` : 'moving'],
+    ['🙈', 'Skipped groups', s.switches && s.switches.allGroups ? 'none: reading every group' : `${h.ignored || 0} messages from groups where the bot is not admin, skipped unread`],
     [good(h.sendFailures < 2), 'Last message sent', `${ago(h.lastOut, now)}${h.sendFailures ? ` (${h.sendFailures} failed in a row)` : ''}`],
     [good(h.storage === 'postgres' || !h.hosted), 'Saved to', h.storage === 'postgres' ? 'database (survives restarts)' : h.hosted ? 'server disk: lost when the host restarts. Add DATABASE_URL!' : 'this computer'],
     [good(s.keepAwake || !h.hosted), 'Keep awake', s.keepAwake ? 'on' : h.hosted ? 'off' : 'not needed here'],

@@ -14,6 +14,7 @@ const { Teacher } = require('./ai');
 const { startKeepAwake } = require('./keepalive');
 const { TtlCache, SentMessages, Health, CIPHERTEXT } = require('./health');
 const ids = require('./ids');
+const inbox = require('./inbox');
 
 loadDotEnv();
 const config = loadConfig();
@@ -41,6 +42,17 @@ let storage;
 let retries = 0;
 let replacedTries = 0;
 let versionStale = true; // look the version up again before the next connection
+
+/**
+ * Groups the bot reads (see inbox.js). Asked for every message WhatsApp
+ * delivers, so the set is rebuilt at most every 30 seconds.
+ */
+let watchedCache = { at: 0, set: null };
+function ignoreChat(jid) {
+  if (!app.store) return false;
+  if (Date.now() - watchedCache.at > 30000) watchedCache = { at: Date.now(), set: inbox.watchedGroups(app.store) };
+  return inbox.shouldIgnore(jid, { allGroups: app.store.state.allGroups === true, watched: watchedCache.set });
+}
 
 /**
  * The WhatsApp Web version the bot presents. WhatsApp refuses old versions
@@ -122,6 +134,8 @@ async function refreshGroups() {
   try {
     const all = await withTimeout(app.sock.groupFetchAllParticipating(), 20000);
     for (const g of Object.values(all)) app.groupCache.set(g.id, { at: Date.now(), meta: g });
+    app.store.setWatched(Object.values(all).filter((g) => ids.isBotAdmin(app.sock, g)).map((g) => g.id));
+    watchedCache.at = 0;
     app.groups = Object.values(all).map((g) => ({
       id: g.id,
       name: g.subject || g.id,
@@ -157,7 +171,18 @@ async function connect() {
     cachedGroupMetadata: async (jid) => app.groupCache.get(jid)?.meta,
     // When a phone could not decrypt one of our messages, send it again.
     getMessage: async (key) => app.sent.get(key.id),
-    msgRetryCounterCache: app.retryCache
+    msgRetryCounterCache: app.retryCache,
+    // Groups the bot does not look after are dropped before decrypting.
+    shouldIgnoreJid: (jid) => {
+      const skip = ignoreChat(jid);
+      if (skip && ids.isGroup(jid)) app.health.ignored();
+      return skip;
+    }
+  });
+  // Every message WhatsApp delivers, before decrypting. Compared with what
+  // comes out decrypted, it shows when the line of incoming messages is stuck.
+  sock.ws.on('CB:message', (node) => {
+    if (app.sock === sock && !ignoreChat(node?.attrs?.from)) app.health.arrived();
   });
   app.sock = sock;
   current = sock;
@@ -176,6 +201,7 @@ async function connect() {
   });
   sock.ev.on('messages.upsert', (m) => {
     if (app.sock !== sock) return;
+    app.health.processed();
     for (const msg of (m && m.messages) || []) {
       if (msg.messageStubType === CIPHERTEXT) app.health.decryptFailed();
       else if (!msg.key?.fromMe) app.health.lastIn = Date.now();
@@ -270,6 +296,8 @@ async function connect() {
  * look open while nothing gets through, so the bot asks WhatsApp's server for
  * a ping, and treats a run of failed sends as a dead connection too.
  */
+const STUCK_MS = 5 * 60000;
+
 async function watchdog() {
   const sock = app.sock;
   if (!sock || app.status !== 'connected') return;
@@ -282,7 +310,10 @@ async function watchdog() {
     logger.warn({ error: e.message, failures: app.health.probeFailures }, 'WhatsApp did not answer the health check');
     if (app.health.probeFailures >= 2 && app.sock === sock) return forceReconnect('no answer from WhatsApp');
   }
-  if (app.health.sendFailures >= 4 && app.sock === sock) forceReconnect('messages are not going out');
+  if (app.health.sendFailures >= 4 && app.sock === sock) return forceReconnect('messages are not going out');
+  // Messages keep arriving but none come out: the line is stuck. Sending
+  // still works then, so nothing else notices; a fresh connection clears it.
+  if (app.health.stuckMs() > STUCK_MS && app.sock === sock) return forceReconnect('incoming messages were stuck');
 }
 
 async function requestPairingCode(phone) {
@@ -351,6 +382,11 @@ async function shutdown(signal) {
   } catch {
     /* already closed */
   }
+  try {
+    app.store?.writeNow();
+  } catch {
+    /* nothing to save yet */
+  }
   await withTimeout(storage.close(), 10000).catch(() => {});
   process.exit(0);
 }
@@ -391,6 +427,9 @@ async function main() {
     app.guard?.runSchedules().catch((e) => logger.error({ error: e.message }, 'schedule failed'));
   }, 30000).unref();
   setInterval(() => watchdog().catch((e) => logger.error({ error: e.message }, 'watchdog failed')), 2 * 60000).unref();
+  // Notices about groups the bot does not read are dropped too, so the admin
+  // list is read again now and then: made admin somewhere, it starts watching.
+  setInterval(() => refreshGroups(), 20 * 60000).unref();
   connect().catch(onConnectError);
 }
 

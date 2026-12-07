@@ -144,5 +144,5 @@ test('the dashboard can flip the bot-wide switches', async (t) => {
   assert.equal((await post({ name: 'reportOn', value: false })).status, 200);
   assert.equal((await post({ name: 'reportOn', value: 'no' })).status, 400);
   const state = await (await fetch(`${base}/api/state`, { headers: { cookie } })).json();
-  assert.deepEqual(state.switches, { reportOn: false, learnStyle: true, dryRun: true, blockAttackers: false });
+  assert.deepEqual(state.switches, { reportOn: false, learnStyle: true, dryRun: true, blockAttackers: false, allGroups: false });
 });

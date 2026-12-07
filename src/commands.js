@@ -588,11 +588,12 @@ const GLOBAL_SWITCHES = {
   report: ['reportOn', 'your evening report'],
   learnstyle: ['learnStyle', 'the AI learning your writing style'],
   testmode: ['dryRun', 'test mode: detect and log, but delete and remove nothing'],
-  blockattackers: ['blockAttackers', 'blocking critical attackers on the linked number']
+  blockattackers: ['blockAttackers', 'blocking critical attackers on the linked number'],
+  allgroups: ['allGroups', 'reading every group, even where the bot is not an admin (slow on a free server)']
 };
 for (const [cmd, [key, what]] of Object.entries(GLOBAL_SWITCHES)) {
   def(cmd, 'owner', 'Owner', `on/off - ${what}`, async (x) => {
-    const now = key === 'dryRun' || key === 'blockAttackers' ? !!x.guard.config[key] : x.store.state[key] !== false;
+    const now = key === 'dryRun' || key === 'blockAttackers' ? !!x.guard.config[key] : key === 'allGroups' ? x.store.state[key] === true : x.store.state[key] !== false;
     if (x.arg !== 'on' && x.arg !== 'off') return x.reply(`Use ${x.p}${cmd} on or ${x.p}${cmd} off. Now: ${now ? 'on' : 'off'}`);
     const v = x.arg === 'on';
     x.store.setGlobal(key, v);

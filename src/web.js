@@ -11,7 +11,7 @@ const { GROUP_DEFAULTS, BOUNDS } = require('./store');
 const { zonedToUtc } = require('./guard');
 const { atRisk } = require('./inactivity');
 
-const GLOBALS = ['access', 'owners', 'timezone', 'reportTime', 'reportOn', 'learnStyle', 'dryRun', 'blockAttackers'];
+const GLOBALS = ['access', 'owners', 'timezone', 'reportTime', 'reportOn', 'learnStyle', 'dryRun', 'blockAttackers', 'allGroups'];
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const FILES = {
@@ -105,7 +105,8 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhats
         reportOn: app.store.state.reportOn !== false,
         learnStyle: app.store.state.learnStyle !== false,
         dryRun: !!config.dryRun,
-        blockAttackers: !!config.blockAttackers
+        blockAttackers: !!config.blockAttackers,
+        allGroups: app.store.state.allGroups === true
       },
       stats: app.store.state.stats,
       incidents: app.store.state.incidents.slice(0, 50),

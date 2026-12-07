@@ -102,8 +102,11 @@ A WhatsApp bot can look connected while nothing gets through. GroupShield guards
 - **Encryption keys are saved within seconds**, so a restart never brings back stale keys.
 - **If another copy takes over the login** (for example briefly during a restart), it tries again after 2, 5, 10 and then 30 minutes, instead of stopping for good.
 - **An AI request that stalls is cut off** after a time limit, so it can never block the questions behind it.
+- **Only the groups it looks after are read.** A personal number can sit in a hundred groups or more. WhatsApp's library decrypts every message one at a time, and on a small free server the line grows faster than it moves, so your `.ping` waits behind thousands of strangers' messages while scheduled jobs still run. So the bot reads direct chats, groups where it is an admin, and groups you have set up (changed a setting or planned a class); everything else is dropped unread. The admin list is refreshed every 20 minutes. Turn on **Read every group** (`.allgroups on`) to read them all anyway.
+- **A stuck line is noticed.** If messages keep arriving from WhatsApp but none come out decrypted for 5 minutes, it reconnects by itself.
+- **Busy groups do not slow it down:** activity counts are saved together every few seconds instead of on every message.
 
-The dashboard's **Connection** panel shows all of this: last message received and sent, the last health check, unreadable messages, automatic reconnects and AI problems. It also warns if the login is saved only on the server's disk. **Reconnect** opens a fresh connection without unlinking.
+The dashboard's **Connection** panel shows all of this: last message received and sent, the incoming line (moving, or how many messages are waiting), how many messages from other groups were skipped, the last health check, unreadable messages, automatic reconnects and AI problems. It also warns if the login is saved only on the server's disk. **Reconnect** opens a fresh connection without unlinking.
 
 ## Unlinking WhatsApp
 
@@ -143,6 +146,7 @@ On the dashboard, each group card is organised into sections: **Protection**, **
 | `learnstyle` | the AI learning your writing style |
 | `testmode` | detect and log only; delete and remove nothing |
 | `blockattackers` | also blocking critical attackers on the linked number |
+| `allgroups` | reading every group, not only those where the bot is admin or that you set up (off by default; slow on a free server) |
 
 `testmode` and `blockattackers` start from the `DRY_RUN` and `BLOCK_ATTACKERS` hosting settings. Once you flip them on the dashboard or by command, your choice wins and is remembered.
 
@@ -217,7 +221,7 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 124 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 129 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
 

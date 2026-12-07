@@ -105,7 +105,7 @@ function cleanGlobal(name, value) {
   if (name === 'timezone') return validTimezone(value) ? value : undefined;
   if (name === 'reportTime') return value === '' || TIME.test(value) ? value : undefined;
   // Bot-wide switches. dryRun and blockAttackers start from the hosting settings.
-  if (['reportOn', 'learnStyle', 'dryRun', 'blockAttackers'].includes(name)) return typeof value === 'boolean' ? value : undefined;
+  if (['reportOn', 'learnStyle', 'dryRun', 'blockAttackers', 'allGroups'].includes(name)) return typeof value === 'boolean' ? value : undefined;
   if (name === 'owners') {
     const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,]+/) : null;
     if (!list) return undefined;
@@ -136,9 +136,36 @@ class Store {
     this.state.stats ||= { scanned: 0, bugs: 0, deleted: 0, warned: 0, kicked: 0, raids: 0, bots: 0, since: new Date().toISOString() };
   }
 
+  /**
+   * Every message counts toward activity, and writing the whole state each
+   * time is slow once the bot is in many groups; ordinary changes are written
+   * together a few seconds later, important ones at once.
+   */
   save(urgent = false) {
+    if (!urgent) {
+      if (!this.saveTimer) {
+        this.saveTimer = setTimeout(() => this.writeNow(), 5000);
+        if (this.saveTimer.unref) this.saveTimer.unref();
+      }
+      return;
+    }
+    this.writeNow();
+    if (this.storage.flushSoon) this.storage.flushSoon();
+  }
+
+  /** write any change still waiting (also before shutting down) */
+  writeNow() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = null;
     this.storage.set('app:state', JSON.stringify(this.state));
-    if (urgent && this.storage.flushSoon) this.storage.flushSoon();
+  }
+
+  /** groups where the bot is an admin, from the latest group list */
+  setWatched(jids) {
+    const list = [...new Set(jids)].sort();
+    if (JSON.stringify(list) === JSON.stringify(this.state.watched)) return;
+    this.state.watched = list;
+    this.save(true);
   }
 
   _group(jid) {
