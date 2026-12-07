@@ -189,7 +189,9 @@ class Store {
   set(jid, name, value) {
     const v = cleanSetting(name, value);
     if (v === undefined) return false;
-    this._group(jid).settings[name] = v;
+    const g = this._group(jid);
+    g.settings[name] = v;
+    if (name === 'syllabus') g.syllabusNext = 0; // a new syllabus starts from topic 1
     this.save(true);
     return true;
   }

@@ -373,7 +373,7 @@ class Teacher {
   async lesson(group, topic) {
     const text = await this.run(() => this.call([
       { role: 'system', content: this.system(group) },
-      { role: 'user', content: `Write a short lesson for the group on: ${topic.slice(0, 300)}\nStructure: a one-line hook, the key idea in plain words, one worked example, and one question for the students to try. Under 250 words.` }
+      { role: 'user', content: `Write a short lesson for the group on: ${topic.slice(0, 300)}\nAssume complete beginners who have installed nothing. Structure: a one-line hook, the key idea in plain everyday words, one example they can try right now with exact steps, and one easy question to reply to. Under 250 words.` }
     ], 1200));
     this.usage().count++;
     return forWhatsApp(text);
@@ -386,7 +386,7 @@ class Teacher {
       { role: 'user', content: [
         `Prepare a short live class for the group on: ${clean(topic).slice(0, 200)}`,
         'It will be posted as separate WhatsApp messages about a minute apart.',
-        'Make 3 to 5 parts that build on each other: start simple, give a practical example (legal labs only), cover how to defend, and end with a small task.',
+        'Make 3 to 5 parts that build on each other. Assume the students are complete beginners who have installed nothing: start from what the thing is in everyday words, then a hands-on step they can really do now, with exact steps (what to download, from which site, what to click, what they should see). Give the phone-only way too when there is one. Only use tools that earlier topics installed; if a tool is new, the steps to get it come first. Mention how to stay safe or defend where it fits, and end with a small task they can reply to.',
         'Each part under 120 words. Then one multiple-choice question that checks the main idea.',
         'Reply with JSON only, no other text:',
         '{"parts": [{"title": "...", "text": "..."}], "quiz": {"question": "...", "options": ["...", "...", "...", "..."], "answer": <index 0-3>, "why": "one sentence"}}'
