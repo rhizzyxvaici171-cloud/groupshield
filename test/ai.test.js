@@ -151,7 +151,7 @@ test('tagging the bot asks a question; replying to its answer follows up', async
   teacher.lastAsk.clear();
   await send({ extendedTextMessage: { text: 'what about at sunset?', contextInfo: { stanzaId: answerId, participant: BOT, quotedMessage: { conversation: '🤖 First answer' } } } });
   assert.match(texts[1].text, /Follow-up answer/);
-  assert.match(ai.calls[1].body.messages[1].content, /replying to this earlier message/);
+  assert.match(ai.calls[1].body.messages.at(-1).content, /replying to this earlier message/);
 });
 
 test('ordinary messages, and groups with the AI off, get no AI reply', async () => {

@@ -459,6 +459,9 @@ async function shutdown(signal, exitCode = 0) {
     /* already closed */
   }
   try {
+    // Shown on the dashboard, so an unexpected restart can be explained.
+    const why = { silent: 'WhatsApp stopped delivering, so the bot restarted itself', SIGTERM: 'the host stopped or replaced it' }[signal] || signal;
+    if (app.store) app.store.state.lastStop = { at: Date.now(), reason: why };
     app.store?.writeNow();
   } catch {
     /* nothing to save yet */

@@ -18,6 +18,7 @@ A self-hosted WhatsApp bot that protects groups from people who try to crash the
 | **Payloads hidden in a group's name or description** | Owner alerted. |
 | **People trying to command the bot** | Only the owner is obeyed. Others are warned, and removed at the third try. |
 | **Other bots in the group** | Their replies are deleted. Whoever called the bot is warned and removed at the third time. The bot account itself is removed. |
+| **Scams** (fake jobs, investments, giveaways; off by default) | Suspicious messages are checked by the AI, and deleted only when it is sure. |
 | **Banned words, muted members** | Deleted (and warned, for words). |
 | **Numbers from other countries** | Removed on join, and their join requests refused. |
 
@@ -37,17 +38,31 @@ You need a GitHub account and about ten minutes. Neon's free plan needs no card,
 4. **It keeps itself awake.** Free Render services sleep after 15 minutes without visitors, which drops WhatsApp and misses scheduled classes. The bot visits its own `/healthz` every 10 minutes so it never counts as idle (`KEEP_AWAKE=0` turns this off). It cannot wake itself once asleep, for example after Render restarts it. As a backup, add a free HTTP monitor for `https://your-address/healthz` every 5 minutes at [uptimerobot.com](https://uptimerobot.com).
 5. **Protect a group.** Add the bot's number to your group and make it an **admin**. Without admin rights it can only alert you.
 
+## Say it in your own words
+
+You do not need to remember commands. As the owner, start a message with **Shield**, or use the box at the top of the dashboard:
+
+- *Shield, close the group and teach them Nmap tomorrow at 5pm*
+- *Shield, how is the class doing?*
+- Reply to someone's message: *Shield, mute this one for an hour*
+
+The AI only translates your words into the bot's own commands. Every one is checked: unknown commands are refused, a person must be tagged, replied to or given by number, and a group must be the one you are in or one you named. Removing people, changing admins and wiping things wait for your **yes**. Nobody but the owner is listened to.
+
 ## AI teacher (free)
 
 Students ask with `.ask your question`, by tagging the bot, or by replying to one of its answers. It answers in your voice and level, uses your course notes before general knowledge, and follows the conversation. It also learns how you write from your own messages in the group.
 
 Every answer starts with 🤖, and the AI never claims to be you, so students always know they are talking to your assistant.
 
+**It thinks about who is asking.** It remembers each student's level, what they have (phone or laptop), what they struggle with and your last few messages together, and sends only the course notes that fit the question. When nobody tagged it, it decides whether a message is meant for the teacher at all. Students can see their record with `.progress` and erase it with `.forgetme`; contact details and secrets are never kept.
+
+**Homework it marks:** `.homework tomorrow 18:00 Explain what an IP address is`. Students reply to that message, get a mark and feedback, and may try twice. `.hardtopics` shows what the group finds hard, and `.revise` teaches the hardest one again.
+
 **Set it up (no card needed):**
 
 1. Get a free key at [console.groq.com](https://console.groq.com) → *API Keys*. That gives roughly 1,000 questions a day.
 2. Optional backup: a free key at [aistudio.google.com](https://aistudio.google.com) → *Get API key*. It is used automatically when Groq's free limit runs out.
-3. Open your dashboard, go to **AI teacher**, paste the key under **Main AI key** (and the Gemini key under **Backup**), click **Save**, then **Test**. It works at once, no redeploy. Keys are stored encrypted with `SESSION_SECRET` and never shown again in full. (You can also set `AI_API_KEY` in Render's *Environment* instead; a key saved on the dashboard takes priority.)
+3. Open your dashboard, go to **Teacher**, paste the key under **Main key** (and the Gemini key under **Backup key**), click **Save key**, then **Test**. It works at once, no redeploy. Keys are stored encrypted with `SESSION_SECRET` and never shown again in full. (You can also set `AI_API_KEY` in Render's *Environment* instead; a key saved on the dashboard takes priority.)
 4. In the same section, write your name, how you teach, and paste your course notes.
 5. In each class group, send `.ai on` and `.topic JSS2 Mathematics` (or use the dashboard).
 
@@ -56,7 +71,8 @@ Every answer starts with 🤖, and the AI never claims to be you, so students al
 - **You start one:** `.teach SQL injection`. The bot asks *"Who is online? React to this message"*. When enough people react (3 by default, `.classsize 4` to change), it teaches the topic in 3 to 5 short parts about a minute apart, posts a quiz poll, and reveals the answer a few minutes later. Students can ask questions during the class by tagging the bot or replying to any part. If not enough people react within 20 minutes, the class is postponed. `.start` begins at once, and `.endclass` stops it.
 - **Students ask for one:** any day, a student tags the bot with *"teach us XSS"*, *"can you explain port scanning"* or *"give us a class on Linux"*, and the same who-is-online flow starts. There is one class at a time, and students can start up to 3 a day. Turn this off with `.studentclasses off`.
 - **Daily class:** `.syllabus Networking basics; Linux; Nmap; Web basics` sets the order, and `.daily 18:00` starts a class on the next topic every day at that time (`.timezone Africa/Lagos` first). `.daily 18:00 until 2027-01-06` stops it after that day; on the dashboard it is *Last class on*.
-- **From the dashboard:** each group card has a **Classes** box. Type a topic and either click **Start now** or pick a date and time and click **Schedule**. Untick *Ask who is online first* to start without waiting for reactions. Running and upcoming classes are listed with **Start now**, **End** and **Cancel**.
+- **One class at a set time:** `.schedule tomorrow 17:00 Nmap`. `.classes` lists what is waiting. `.post tomorrow 09:00 text` posts an ordinary message the same way.
+- **From the dashboard:** open a group and its **Class** page. Type a topic and either click **Start now** or pick a date and time and click **Schedule**. Untick *Ask who is online first* to start without waiting for reactions. Running and upcoming classes are listed with **Start now**, **End** and **Cancel**.
 - **Everything switches on by itself:** when a class starts (dashboard, `.teach`, daily or scheduled), the AI teacher and auto-answer are turned on for that group, so students can ask questions during the class. A scheduled class up to an hour late, for example after a restart, still starts. One missed by more than an hour is skipped, and you get a message.
 - **Auto-answer:** `.autoanswer on` makes the bot answer any student message that looks like a question, with no tag needed. It skips replies to other people, messages that tag someone, and the teacher's own messages, and stays silent when a student hits a limit.
 
@@ -225,9 +241,11 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 131 tests. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 149 tests. `npm run demo` opens the dashboard with made-up groups (password `demo`), connected to nothing. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
+
+The dashboard is set in [Mona Sans](https://github.com/github/mona-sans) (SIL Open Font License).
 
 The detection engine (`src/detector.js`, `src/thresholds.js`) is derived from [Sachi AntiCrasher](https://github.com/sachintha82288-cpu/sachi-anticrasher) by Sachintha Sampath, MIT License. GroupShield changes it as follows:
 

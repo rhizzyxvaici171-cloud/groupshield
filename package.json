@@ -6,10 +6,13 @@
   "private": true,
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "demo": "node scripts/demo.js"
   },
   "license": "MIT",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
     "@whiskeysockets/baileys": "7.0.0-rc14",
     "pg": "^8.16.0",

@@ -7,6 +7,9 @@ const policy = require('./policy');
 const { BotWatch, looksLikeCommand, findWord } = require('./botwatch');
 const { Classroom, teachRequest } = require('./classroom');
 const { morningCheck, removeWarned, DAY } = require('./inactivity');
+const { localClock, toMinutes, zonedToUtc } = require('./when');
+const { Brain } = require('./brain');
+const memory = require('./memory');
 
 const RANK = { none: 0, low: 1, medium: 2, high: 3, critical: 4 };
 const FRESH_SECONDS = 120;
@@ -54,38 +57,6 @@ class ActionQueue {
   }
 }
 
-/** local date and HH:MM in a time zone */
-function localClock(timeZone, now = new Date()) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short'
-  }).formatToParts(now).map((p) => [p.type, p.value]));
-  return {
-    day: `${parts.year}-${parts.month}-${parts.day}`,
-    minutes: Number(parts.hour) * 60 + Number(parts.minute),
-    weekday: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.weekday) // 0 = Sunday
-  };
-}
-
-const toMinutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
-
-/** "2026-12-04T18:00" in a time zone -> ms since epoch (UTC) */
-function zonedToUtc(local, timeZone) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/.exec(String(local || ''));
-  if (!m) return NaN;
-  const [, y, mo, d, h, mi] = m.map(Number);
-  const wanted = Date.UTC(y, mo - 1, d, h, mi);
-  // Find the zone's offset at that moment; a second pass settles DST edges.
-  let guess = wanted;
-  for (let i = 0; i < 2; i++) {
-    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-      timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-    }).formatToParts(new Date(guess)).map((x) => [x.type, Number(x.value)]));
-    const shown = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
-    guess += wanted - shown;
-  }
-  return guess;
-}
-
 const LATE_LIMIT_MS = 60 * 60000; // a class missed by more than an hour is skipped, not started late
 
 class Guard {
@@ -97,6 +68,7 @@ class Guard {
     this.aiAnswers = new Set(); // ids of the AI's own answers, for follow-up replies
     this.quizzes = new Map(); // group -> last quiz, for .reveal
     this.classroom = new Classroom({ guard: this, timing: config.classTiming });
+    this.brain = new Brain({ guard: this }); // the owner's plain words
     this.sock = sock;
     this.config = config;
     this.store = store;
@@ -340,6 +312,20 @@ class Guard {
         }
       }
     }
+    // ...messages the owner asked to post at a set time, and homework that is due...
+    for (const jid of Object.keys(this.store.state.groups)) {
+      for (const post of this.store.posts(jid).filter((p) => p.at <= nowMs)) {
+        this.store.removePost(jid, post.id);
+        if (nowMs - post.at > LATE_LIMIT_MS) {
+          await this.alert([`⏰ The message set for ${post.label} was not posted because the bot was offline: "${post.text.slice(0, 200)}"`]);
+          continue;
+        }
+        const meta = post.everyone ? await this.meta(jid) : null;
+        await this.send(jid, post.text, meta ? { mentions: meta.participants.map((p) => ids.normalize(p.id)) } : {});
+      }
+      const hw = this.store.homework(jid);
+      if (hw && hw.due && hw.due <= nowMs) await this.classroom.closeHomework(jid);
+    }
     // ...the owner's evening report...
     this.store.daily(clock.day);
     const rt = this.store.state.reportTime;
@@ -499,6 +485,7 @@ class Guard {
 
     if (group && fresh && !fromMe && !reaction) this.store.count(chat, this.member(meta, sender).jid);
     const aiOn = group && fresh && !edit && s.ai && this.teacher && this.teacher.ready;
+    if (aiOn && !fromMe && !owner && !reaction && msg.pushName) memory.noteName(this.store, chat, this.member(meta, sender).jid, msg.pushName);
 
     // Moderation comes first and covers commands too, so starting a payload
     // with the command prefix does not get it past the scanner.
@@ -513,6 +500,9 @@ class Guard {
     if (group && !fromMe && this.quizzes.has(chat) && (await this.classroom.onAnswer(chat, msg, this.member(meta, sender).jid, text))) {
       return { quiz: 'answered' };
     }
+
+    // A reply to the homework post is an answer to mark.
+    if (aiOn && !owner && (await this.classroom.onHomework(c))) return { homework: 'answered' };
 
     // Our own commands: obeyed only from people allowed to give them.
     if (text.startsWith(this.config.prefix) && text.length < 2500) {
@@ -544,8 +534,15 @@ class Guard {
       return null;
     }
 
+    const asked = aiOn ? this.aiQuestion(msg, text) : null;
+    // The owner talking to the bot in ordinary words. Pictures and "teach us X" have their own way below.
+    if (owner && text && !(asked && (asked.image || (asked.tagged && teachRequest(asked.question))))) {
+      const r = await this.brain.hear(c);
+      if (r && r.question) return this.askAi({ ...c, question: r.question, quoted: asked ? asked.quoted : '' });
+      if (r) return r;
+    }
+
     if (aiOn) {
-      const asked = this.aiQuestion(msg, text);
       if (asked) {
         const topic = asked.tagged && teachRequest(asked.question);
         if (topic) return this.requestClass(c, topic);
@@ -555,10 +552,17 @@ class Guard {
       if (s.aiAuto && !owner && this.looksLikeQuestion(msg, text)) {
         return this.askAi({ ...c, question: text, quoted: '', auto: true });
       }
-      this.teacher.noteLine(chat, owner ? 'Teacher' : 'Student', policy.visibleText(msg.message));
+      this.teacher.noteLine(chat, this.speaker(msg, owner), policy.visibleText(msg.message));
       if (owner && this.store.state.learnStyle !== false) this.teacher.learnStyle(text);
     }
     return null;
+  }
+
+  /** how a line is labelled in the recent chat the AI reads */
+  speaker(msg, owner) {
+    if (owner) return 'Teacher';
+    const name = printable(String(msg.pushName || '')).replace(/[:\n]/g, ' ').trim().slice(0, 25);
+    return name ? `Student ${name}` : 'Student';
   }
 
   /** a question for the AI: the bot is tagged, or someone replies to an AI answer */
@@ -606,6 +610,8 @@ class Guard {
     const ctx = policy.contextInfo(msg.message);
     if (ctx.stanzaId || (Array.isArray(ctx.mentionedJid) && ctx.mentionedJid.length)) return false;
     if (t.split(/\s+/).length < 3) return false;
+    // Being stuck is a question too, even without a question mark.
+    if (/\b(?:i (?:don'?t|do not|didn'?t|can'?t|cannot|no) (?:understand|get|know how|see|find|open|install|log ?in)|i'?m (?:stuck|lost|confused)|(?:it|this|that|(?:the|my) \w+) (?:is|'s)?\s*(?:not|isn'?t|no) (?:working|opening|loading|installing)|(?:shows?|showing|getting|got|gives?|says?) (?:me )?(?:an? )?error|(?:please|pls|abeg) (?:help|explain))\b/i.test(t)) return true;
     return /\?\s*$/.test(t) || /^(what|how|why|when|where|who|which|explain|define|can someone|can anyone|is it|is there|does|do i|do we|should|what's|whats)\b/i.test(t);
   }
 
@@ -639,12 +645,17 @@ class Guard {
         return { ai: 'no image' };
       }
     }
-    const res = await this.teacher.answer({ group: chat, student: t.jid, studentName: msg.pushName, question: c.question, quoted: c.quoted, image });
+    const res = await this.teacher.answer({ group: chat, student: t.jid, studentName: msg.pushName, question: c.question, quoted: c.quoted, image, auto: !!c.auto, remember: !c.noQuote && !c.owner, unlimited: !!c.owner });
     if (res.failed) this.logger.warn({ error: res.failed }, 'AI could not answer');
+    if (res.skipped) {
+      this.teacher.noteLine(chat, this.speaker(msg, c.owner), c.question);
+      return { ai: 'skipped' };
+    }
     if (!res.text) return { ai: 'not set up' };
     // Auto-answers stay quiet when limited, so a busy group is not spammed.
     if (res.limited && c.auto) return { ai: 'limited' };
-    this.teacher.noteLine(chat, 'Student', c.question);
+    this.teacher.noteLine(chat, c.noQuote ? 'Student' : this.speaker(msg, c.owner), c.question);
+    if (!res.limited && !res.failed) this.store.tally(ids.isGroup(chat) ? chat : null, 'answers');
     if (!res.limited) this.teacher.noteLine(chat, 'Assistant', res.text);
     await this.send(chat, `🤖 ${res.text}`, {
       quoted: c.noQuote ? undefined : msg,
@@ -693,6 +704,10 @@ class Guard {
         keys = f.keys;
         warn = f.warn;
       }
+    }
+    // The AI is asked only about messages that already look like a scam.
+    if (!reason && s.antiscam && fresh && !c.reaction && this.teacher && policy.looksScammy(policy.visibleText(msg.message))) {
+      if (await this.teacher.isScam(policy.visibleText(msg.message)).catch(() => false)) reason = 'that looks like a scam';
     }
     if (!reason) return null;
 

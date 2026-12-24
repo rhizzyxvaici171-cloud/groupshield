@@ -58,6 +58,16 @@ function hasLink(message, mode) {
   return INVITE.test(text) || (mode === 'all' && URL_RE.test(text));
 }
 
+// Money or prize bait, and a push to act or write in private. Both must be there.
+const BAIT = /\b(?:invest(?:ment)?|profit|double your|earn|giveaway|winner|won|prize|loan|forex|crypto|btc|bitcoin|usdt|binary|cash ?out|free (?:data|airtime|money|cash)|work from home|part[- ]?time job|hacked? (?:account|cards?)|cc dump|logs?|cash ?app|gift ?cards?|[₦$£€]\s?\d|\d+\s?(?:k|naira|usd|dollars?))\b/i;
+const PUSH = /\b(?:dm|inbox|message|text|whats ?app|call|contact|chat)\s+(?:me|us|him|her|admin|now|up)\b|\b(?:click|join|register|sign ?up|apply|send)\b.{0,40}\b(?:now|link|here|below|code|otp|today|fast)\b|https?:\/\/|wa\.me\/|t\.me\//i;
+
+/** worth asking the AI whether this is a scam */
+function looksScammy(text) {
+  const t = String(text || '');
+  return t.length >= 25 && BAIT.test(t) && PUSH.test(t);
+}
+
 /** "this group was mentioned in a status" spam */
 function isStatusTag(message) {
   return !!(message.groupStatusMentionMessage || content(message).groupStatusMentionMessage);
@@ -118,4 +128,4 @@ class RateWindow {
   }
 }
 
-module.exports = { content, visibleText, commandText, contextInfo, hasLink, isStatusTag, FloodTracker, RateWindow };
+module.exports = { content, visibleText, commandText, contextInfo, hasLink, looksScammy, isStatusTag, FloodTracker, RateWindow };

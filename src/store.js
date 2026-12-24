@@ -1,6 +1,7 @@
 'use strict';
 
 const { uniq } = require('./ids');
+const { localClock } = require('./when');
 
 const GROUP_DEFAULTS = {
   enabled: true,
@@ -32,6 +33,7 @@ const GROUP_DEFAULTS = {
   anonQuestions: true,   // .anon from a private chat
   pictureQuestions: true, // students may ask about pictures
   studentCommands: true, // .leaderboard, .points, .summary for students
+  antiscam: false,       // the AI checks messages that look like a scam
   dailyTime: '',
   dailyUntil: '',        // last day of the daily class (YYYY-MM-DD), '' = no end
   syllabus: [],
@@ -155,6 +157,40 @@ class Store {
     if (this.storage.flushSoon) this.storage.flushSoon();
   }
 
+  // ---- day by day counters, for the dashboard's charts ----
+  /** today in the owner's time zone, worked out once a minute */
+  today() {
+    const minute = Math.floor(Date.now() / 60000);
+    if (!this.dayCache || this.dayCache.minute !== minute || this.dayCache.tz !== this.state.timezone) {
+      this.dayCache = { minute, tz: this.state.timezone, day: localClock(this.state.timezone || 'UTC').day };
+    }
+    return this.dayCache.day;
+  }
+
+  /** what: 'messages', 'answers' or a counter from stats */
+  tally(jid, what, n = 1) {
+    const day = this.today();
+    for (const box of [this.state, jid ? this._group(jid) : null]) {
+      if (!box) continue;
+      box.days ||= {};
+      const d = (box.days[day] ||= {});
+      d[what] = (d[what] || 0) + n;
+      const keys = Object.keys(box.days);
+      if (keys.length > 30) for (const k of keys.sort().slice(0, keys.length - 30)) delete box.days[k];
+    }
+  }
+
+  /** the last n days, oldest first: [{ day, messages, answers, ... }] */
+  daysOf(jid, n = 14) {
+    const box = jid ? this.state.groups[jid] : this.state;
+    const days = (box && box.days) || {};
+    const end = Date.parse(`${this.today()}T12:00:00Z`);
+    return Array.from({ length: n }, (_, i) => {
+      const day = new Date(end - (n - 1 - i) * 86400000).toISOString().slice(0, 10);
+      return { day, ...days[day] };
+    });
+  }
+
   /** write any change still waiting (also before shutting down) */
   writeNow() {
     clearTimeout(this.saveTimer);
@@ -246,6 +282,7 @@ class Store {
     const n = Math.max(0, ...who.map((i) => list[i] || 0)) + 1;
     for (const i of who) list[i] = n;
     this.state.stats.warned++;
+    this.tally(null, 'warned');
     this.save(true);
     return n;
   }
@@ -323,6 +360,7 @@ class Store {
     const a = (g.activity[id] ||= { n: 0, last: 0 });
     a.n++;
     a.last = Date.now();
+    this.tally(jid, 'messages');
     this.clearInactive(jid, id);
     const keys = Object.keys(g.activity);
     if (keys.length > 3000) {
@@ -541,6 +579,47 @@ class Store {
     return g.classes.length !== before;
   }
 
+  // ---- messages to post at a set time ----
+  posts(jid) {
+    const g = this.state.groups[jid];
+    return ((g && g.posts) || []).slice().sort((a, b) => a.at - b.at);
+  }
+
+  addPost(jid, { text, at, label, everyone = false }) {
+    const t = typeof text === 'string' ? text.trim().slice(0, 2000) : '';
+    if (t.length < 2 || !Number.isFinite(at)) return null;
+    const g = this._group(jid);
+    g.posts ||= [];
+    if (g.posts.length >= 30) return null;
+    const post = { id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, text: t, at, label: String(label || '').slice(0, 40), everyone: !!everyone };
+    g.posts.push(post);
+    this.save(true);
+    return post;
+  }
+
+  removePost(jid, id) {
+    const g = this.state.groups[jid];
+    if (!g || !g.posts) return false;
+    const before = g.posts.length;
+    g.posts = g.posts.filter((p) => p.id !== id);
+    this.save(true);
+    return g.posts.length !== before;
+  }
+
+  // ---- homework: one open task per group ----
+  homework(jid) {
+    const g = this.state.groups[jid];
+    return (g && g.homework) || null;
+  }
+
+  setHomework(jid, hw) {
+    const g = this._group(jid);
+    if (hw) g.homework = { answers: {}, messageId: null, at: Date.now(), ...hw };
+    else delete g.homework;
+    this.save(true);
+    return g.homework || null;
+  }
+
   /** classes whose time has come, across all groups */
   dueClasses(now = Date.now()) {
     const out = [];
@@ -563,6 +642,7 @@ class Store {
   // ---- counters and history ----
   bump(name, n = 1) {
     this.state.stats[name] = (this.state.stats[name] || 0) + n;
+    this.tally(null, name, n);
     this.save();
   }
 

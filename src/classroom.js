@@ -11,6 +11,8 @@
  */
 
 const ids = require('./ids');
+const memory = require('./memory');
+const policy = require('./policy');
 
 const DEFAULTS = {
   inviteTimeoutMs: 20 * 60000, // give up if not enough people react in 20 minutes
@@ -107,6 +109,7 @@ class Classroom {
     let plan;
     try {
       plan = await this.teacher.classPlan(group, session.topic);
+      if (plan.quiz) plan.quiz.topic = session.topic;
     } catch (e) {
       this.guard.logger.warn({ error: e.message }, 'class plan failed');
       this.end(group);
@@ -156,7 +159,7 @@ class Classroom {
   async postQuiz(group, q, label = 'Quiz') {
     this.closeQuiz(group);
     const letters = q.options.map((o, i) => `${LETTERS[i]}) ${o}`).join('\n');
-    const quiz = { ...q, id: null, answers: new Map(), openUntil: Date.now() + this.t.quizOpenMs };
+    const quiz = { topic: '', ...q, id: null, answers: new Map(), openUntil: Date.now() + this.t.quizOpenMs };
     this.guard.quizzes.set(group, quiz);
     const minutes = Math.max(1, Math.round(this.t.quizOpenMs / 60000));
     await this.guard.send(group, `🧠 *${label}:* ${q.question}\n\n${letters}\n\n_Reply with the letter. You have ${minutes} minute${minutes === 1 ? '' : 's'}. Points for correct answers, extra for the fastest!_`, {
@@ -196,6 +199,7 @@ class Classroom {
     for (const [m, a] of entries) {
       const correct = a.index === quiz.answer;
       this.guard.store.addPoints(group, m, { points: correct ? 3 : 1, quizzes: 1, correct: correct ? 1 : 0 });
+      if (quiz.topic) memory.quizResult(this.guard.store, group, m, quiz.topic, correct);
     }
     if (right[0]) this.guard.store.addPoints(group, right[0], { points: 2 });
     const tag = (j) => `@${j.split('@')[0]}`;
@@ -211,6 +215,80 @@ class Classroom {
     }
     await this.guard.send(group, lines.join('\n'), { mentions: right.slice(0, 20) });
     return { ok: true };
+  }
+
+  // ------------------------------------------------------------ homework
+
+  /** post a task; students reply to that message and the AI marks each answer */
+  async setHomework(group, { text, due = 0, label = '' }) {
+    this.guard.store.setHomework(group, { text, due, label });
+    await this.guard.send(group, `📝 *Homework*\n${text}\n\n${due ? `Due: ${label}\n` : ''}*Reply to this message with your answer.* I will mark it and give you points (up to 5). You can try twice; your best mark counts.`, {
+      onSent: (id) => {
+        const hw = this.guard.store.homework(group);
+        if (hw) hw.messageId = id;
+        this.guard.store.save(true);
+      }
+    });
+  }
+
+  /** a reply to the homework message, or .submit; true when it was handled */
+  async onHomework(c, answer = null) {
+    const { store } = this.guard;
+    const hw = store.homework(c.chat);
+    if (!hw) return false;
+    const ctx = policy.contextInfo(c.msg.message);
+    if (answer === null) {
+      if (!hw.messageId || ctx.stanzaId !== hw.messageId || c.text.startsWith(this.guard.config.prefix)) return false;
+      answer = c.text;
+    }
+    const reply = (t) => this.guard.send(c.chat, t, { quoted: c.msg });
+    if (answer.trim().length < 3) {
+      await reply('📝 Write your answer as text in your reply, so I can mark it.');
+      return true;
+    }
+    const student = this.guard.member(c.meta, c.sender).jid;
+    const before = hw.answers[student] || { score: -1, tries: 0 };
+    if (before.tries >= 2) {
+      await reply(`📝 You have used both tries. Your mark is ${before.score}/10.`);
+      return true;
+    }
+    let r;
+    try {
+      r = await this.teacher.mark({ group: c.chat, student, studentName: c.msg.pushName, task: hw.text, answer });
+    } catch (e) {
+      this.guard.logger.warn({ error: e.message }, 'homework could not be marked');
+      await reply('📝 I could not mark that right now. Send it again in a few minutes; this try was not counted.');
+      return true;
+    }
+    if (r.error) {
+      await reply(`📝 ${r.error}`);
+      return true;
+    }
+    const best = Math.max(before.score, r.score);
+    hw.answers[student] = { score: best, tries: before.tries + 1, at: Date.now() };
+    const points = Math.round(best / 2) - Math.round(Math.max(0, before.score) / 2);
+    if (points > 0) store.addPoints(c.chat, student, { points });
+    store.save(true);
+    await this.guard.send(c.chat, `📝 *${r.score}/10*${points > 0 ? ` (+${points} point${points === 1 ? '' : 's'})` : ''}\n${r.feedback}${before.tries ? '' : '\n\n_You can try once more to improve it._'}`, {
+      quoted: c.msg, onSent: (id) => this.guard.markAiAnswer(id)
+    });
+    return true;
+  }
+
+  /** stop taking answers and post how it went */
+  async closeHomework(group) {
+    const hw = this.guard.store.homework(group);
+    if (!hw) return false;
+    this.guard.store.setHomework(group, null);
+    const all = Object.entries(hw.answers).sort((a, b) => b[1].score - a[1].score || a[1].at - b[1].at);
+    const tag = (j) => `@${j.split('@')[0]}`;
+    const lines = [`📝 *Homework closed:* ${hw.text.slice(0, 150)}`];
+    if (all.length) {
+      const avg = all.reduce((n, [, a]) => n + a.score, 0) / all.length;
+      lines.push('', `${all.length} ${all.length === 1 ? 'person' : 'people'} answered, average ${avg.toFixed(1)}/10.`, ...all.slice(0, 3).map(([m, a], i) => `${['🥇', '🥈', '🥉'][i]} ${tag(m)} ${a.score}/10`));
+    } else lines.push('', 'Nobody answered this time. The next one is a fresh chance!');
+    await this.guard.send(group, lines.join('\n'), { mentions: all.slice(0, 3).map(([m]) => m) });
+    return true;
   }
 
   end(group) {

@@ -2,81 +2,48 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b2560">
   <title>GroupShield</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/mona-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main id="login" class="login" hidden>
-    <h1>GroupShield</h1>
-    <p>Protects your WhatsApp groups from bugs, spam and raids.</p>
-    <form id="login-form">
-      <label for="password">Dashboard password</label>
-      <input id="password" type="password" autocomplete="current-password" required>
-      <button type="submit">Sign in</button>
-      <p class="error" id="login-error" role="alert"></p>
+    <div class="login-cloth" aria-hidden="true"></div>
+    <form id="login-form" class="login-form">
+      <h1>GroupShield</h1>
+      <p>Keeps your WhatsApp groups safe and teaches your class.</p>
+      <label class="field"><span>Dashboard password</span>
+        <input id="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="btn">Sign in</button>
+      <p class="problem" id="login-error" role="alert"></p>
     </form>
   </main>
 
-  <div id="dash" hidden>
-    <header>
-      <h1 id="bot-name">GroupShield</h1>
-      <span class="pill" id="status"></span>
-      <span class="me" id="me"></span>
-      <button id="unlink" class="quiet danger" hidden>Unlink WhatsApp</button>
-      <button id="logout" class="quiet">Sign out</button>
-    </header>
-    <main>
-      <p class="error" id="notice" role="alert"></p>
-
-      <section id="link" class="card" hidden>
-        <h2>Link your WhatsApp</h2>
-        <div class="linkgrid">
-          <div>
-            <p>On your phone open <b>WhatsApp → Linked devices → Link a device</b> and scan this code.</p>
-            <img id="qr" alt="WhatsApp QR code" width="280" height="280">
-          </div>
-          <form id="pair-form">
-            <label for="phone">Or link with your phone number</label>
-            <input id="phone" inputmode="tel" placeholder="2348012345678" required>
-            <button type="submit">Get pairing code</button>
-            <output id="pair-code"></output>
-            <p class="hint">Use a spare number if you can. The bot needs to be a group admin to delete messages.</p>
-          </form>
+  <div id="dash" class="dash" hidden>
+    <nav class="rail" aria-label="Main">
+      <a class="brand" href="#today"><img src="/icon.svg" alt="" width="28" height="28"><span id="bot-name">GroupShield</span></a>
+      <ul id="nav"></ul>
+      <a class="link-state" id="link-state" href="#settings"></a>
+    </nav>
+    <main class="page">
+      <form id="desk" class="desk" autocomplete="off">
+        <label for="desk-text">Tell the bot what to do</label>
+        <div class="desk-row">
+          <textarea id="desk-text" rows="1" maxlength="2500" placeholder="Close the group at 10 tonight and teach Nmap tomorrow at 5pm"></textarea>
+          <select id="desk-group" aria-label="Which group"></select>
+          <button type="submit" class="btn" id="desk-go">Do it</button>
         </div>
-      </section>
-
-      <section class="tiles" id="tiles" aria-label="Totals"></section>
-
-      <section>
-        <div class="row"><h2>Connection</h2><button id="reconnect" class="quiet" title="A fresh connection with the same login. Nothing is unlinked.">Reconnect</button></div>
-        <div id="health" class="card health"></div>
-      </section>
-
-      <section>
-        <h2>Control</h2>
-        <div id="control"></div>
-      </section>
-
-      <section>
-        <h2>AI teacher</h2>
-        <div id="ai"></div>
-      </section>
-
-      <section>
-        <div class="row"><h2>Groups</h2><button id="refresh" class="quiet">Refresh</button></div>
-        <div id="groups"></div>
-      </section>
-
-      <section>
-        <h2>Recent incidents</h2>
-        <div class="scroll"><table>
-          <thead><tr><th>When</th><th>Where</th><th>Who</th><th>What</th><th>Action</th></tr></thead>
-          <tbody id="incidents"></tbody>
-        </table></div>
-      </section>
+        <div id="desk-out" class="desk-out" role="status" hidden></div>
+      </form>
+      <p class="problem banner" id="notice" role="alert" hidden></p>
+      <div id="view" tabindex="-1"></div>
     </main>
   </div>
-  <script src="/app.js"></script>
+  <div id="toast" class="toast" role="status"></div>
+  <noscript>This dashboard needs JavaScript.</noscript>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

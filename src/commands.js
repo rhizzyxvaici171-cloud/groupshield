@@ -6,6 +6,8 @@ const { analyzeMessage } = require('./detector');
 const { BOUNDS } = require('./store');
 const { atRisk } = require('./inactivity');
 const { findWord } = require('./botwatch');
+const { parseWhen } = require('./when');
+const memory = require('./memory');
 
 /**
  * Who may use a command:
@@ -23,6 +25,7 @@ const SWITCHES = {
   antibot: ['antibot', 'other bots and people calling them'],
   antiword: ['antiword', 'banned words'],
   antifake: ['antifake', 'numbers from other countries'],
+  antiscam: ['antiscam', 'scams, checked by the AI'],
   ai: ['ai', 'AI teacher answers questions'],
   autoanswer: ['aiAuto', 'answer any question, no tag needed'],
   studentclasses: ['studentClasses', 'students may ask for a class'],
@@ -56,9 +59,15 @@ function target(msg, args, meta) {
     const n = args.join('').replace(/[^0-9]/g, '');
     if (n.length >= 7 && n.length <= 15) found = [`${n}@s.whatsapp.net`];
   }
-  const base = ids.uniq(found);
+  let base = ids.uniq(found);
   if (!base.length) return null;
-  const member = ids.findParticipant(meta, base);
+  let member = ids.findParticipant(meta, base);
+  // In groups that hide numbers, the digits shown for a member are a private id.
+  if (!member && /@s\.whatsapp\.net$/.test(base[0])) {
+    const hidden = [`${base[0].split('@')[0]}@lid`];
+    member = ids.findParticipant(meta, hidden);
+    if (member) base = hidden;
+  }
   return {
     member,
     jid: member ? ids.normalize(member.id) : base[0],
@@ -233,7 +242,7 @@ def('tagall', 'admin', 'Group', 'text - mention everyone', async (x) => {
 def('hidetag', 'admin', 'Group', 'text - notify everyone without the list', async (x) => {
   if (!x.rest) return x.reply(`Use ${x.p}hidetag your message`);
   await x.guard.send(x.chat, x.rest, { mentions: x.meta.participants.map((p) => ids.normalize(p.id)) });
-  await x.guard.deleteForEveryone(x.chat, x.msg.key);
+  if (!x.remote) await x.guard.deleteForEveryone(x.chat, x.msg.key);
 }, { aliases: ['announce'] });
 def('admins', 'admin', 'Group', 'list the admins', async (x) => {
   const list = x.meta.participants.filter((p) => p.admin).map((p) => ids.normalize(p.id));
@@ -342,7 +351,7 @@ def('quiz', 'admin', 'AI teacher', 'topic - a scored quiz; students reply with a
   if (!x.rest) return x.reply(`Use ${x.p}quiz fractions`);
   let q;
   try {
-    q = await t.quiz(x.chat, x.rest);
+    q = { ...(await t.quiz(x.chat, x.rest)), topic: x.rest };
   } catch (e) {
     return x.reply('🤖 The AI could not make a quiz right now. Try again in a minute.');
   }
@@ -494,6 +503,107 @@ def('classsize', 'admin', 'AI teacher', 'number - reactions needed to start', as
   if (!x.store.set(x.chat, 'classMin', Number(x.arg))) return x.reply(`Use ${x.p}classsize 3 (1 to 50). Now: ${x.s.classMin}`);
   return x.reply(`✅ A class starts when ${x.arg} ${x.arg === '1' ? 'person reacts' : 'people react'}.`);
 });
+
+const whenHelp = (x, name, what) => `Use ${x.p}${name} 2026-12-26 17:00 ${what} (or: tomorrow 17:00, 17:00, in 2h)`;
+def('schedule', 'admin', 'AI teacher', '2026-12-26 17:00 topic - one class at a set time', async (x) => {
+  const w = parseWhen(x.rest, x.store.state.timezone || 'UTC');
+  if (!w || !w.rest) return x.reply(whenHelp(x, 'schedule', 'SQL injection'));
+  if (w.at < Date.now()) return x.reply('That time has already passed.');
+  if (w.at > Date.now() + 90 * 86400000) return x.reply('Pick a time within the next 90 days.');
+  const cls = x.store.addClass(x.chat, { topic: w.rest, at: w.at, label: w.label });
+  return x.reply(cls ? `🗓️ Class on *${cls.topic}* set for ${cls.label}.` : 'The topic must be 2 to 120 characters, and up to 30 classes can wait per group.');
+});
+def('classes', 'admin', 'AI teacher', 'classes waiting to start', async (x) => {
+  const list = x.store.scheduledClasses(x.chat);
+  const daily = x.s.dailyTime && x.s.dailyOn && x.s.syllabus.length ? `Every day at ${x.s.dailyTime}${x.s.dailyUntil ? ` until ${x.s.dailyUntil}` : ''}. Next: ${x.store.peekTopic(x.chat)}` : '';
+  if (!list.length && !daily) return x.reply(`No classes planned. ${whenHelp(x, 'schedule', 'topic')}`);
+  return x.reply(['🗓️ *Classes*', daily, ...list.map((c, i) => `${i + 1}. ${c.label}: ${c.topic}`), list.length ? `\nCancel one with ${x.p}cancelclass 1` : ''].filter(Boolean).join('\n'));
+});
+def('cancelclass', 'admin', 'AI teacher', 'number - cancel a scheduled class (numbers from classes)', async (x) => {
+  const c = x.store.scheduledClasses(x.chat)[Number(x.arg) - 1];
+  if (!c) return x.reply(`Use ${x.p}cancelclass 1. See the numbers with ${x.p}classes`);
+  x.store.removeClass(x.chat, c.id);
+  return x.reply(`🗑️ Cancelled: ${c.topic} (${c.label}).`);
+});
+def('homework', 'admin', 'AI teacher', '[2026-12-27 18:00] task - set homework the AI marks; off closes it', async (x) => {
+  const now = x.store.homework(x.chat);
+  if (!x.rest) return x.reply(now ? `📝 Open homework: ${now.text}\n${now.due ? `Due ${now.label}. ` : ''}${Object.keys(now.answers).length} answered. Close it with ${x.p}homework off` : `Use ${x.p}homework tomorrow 18:00 Explain what an IP address is, in your own words.`);
+  if (x.arg === 'off') return (await x.guard.classroom.closeHomework(x.chat)) ? null : x.reply('No homework is open.');
+  if (!x.guard.teacher || !x.guard.teacher.ready) return x.reply(AI_OFF);
+  if (now) return x.reply(`Homework is already open. Close it first with ${x.p}homework off`);
+  const w = parseWhen(x.rest, x.store.state.timezone || 'UTC');
+  const text = (w ? w.rest : x.rest).slice(0, 1500);
+  if (text.length < 5) return x.reply('Write the task after the time.');
+  if (w && w.at < Date.now()) return x.reply('That time has already passed.');
+  if (!x.s.ai) x.store.set(x.chat, 'ai', true);
+  await x.guard.classroom.setHomework(x.chat, { text, due: w ? w.at : 0, label: w ? w.label : '' });
+  return null;
+});
+def('submit', 'public', 'AI teacher', 'answer - hand in homework (or reply to it)', async (x) => {
+  if (!x.s.ai || !x.guard.teacher || !x.guard.teacher.ready) return null;
+  if (!x.store.homework(x.chat)) return x.reply('No homework is open right now.');
+  await x.guard.classroom.onHomework(x, x.rest);
+  return null;
+});
+def('progress', 'public', 'Points', '[person] - what someone knows and should revise', async (x) => {
+  if (!x.owner && !x.s.studentCommands) return null;
+  const t = x.owner || x.admin ? target(x.msg, x.args, x.meta) : null;
+  const who = t ? t.jid : x.guard.member(x.meta, x.sender).jid;
+  const rec = memory.record(x.store, x.chat, who);
+  const r = x.store.pointsOf(x.chat, who);
+  const strong = memory.strongTopics(rec, 5);
+  const weak = memory.weakTopics(rec, 5);
+  return x.reply([
+    `📈 ${at(who)}`,
+    `*${r.points}* points, ${r.classes} classes, ${r.correct} of ${r.quizzes} quizzes right`,
+    rec && rec.level ? `Level: ${rec.level}` : '',
+    strong.length ? `Good at: ${strong.join(', ')}` : '',
+    weak.length ? `Revise: ${weak.join(', ')}` : '',
+    !strong.length && !weak.length ? 'Ask questions and answer quizzes, and I will learn what to help with.' : ''
+  ].filter(Boolean).join('\n'), { mentions: [who] });
+});
+def('forgetme', 'public', 'Points', 'erase what the AI remembers about you', async (x) => {
+  const me = x.guard.member(x.meta, x.sender).jid;
+  const had = memory.forget(x.store, x.chat, me);
+  if (x.guard.teacher) x.guard.teacher.turns.delete(`${x.chat}|${me}`);
+  return x.reply(had ? '🧽 Done. I have forgotten what I learned about you here. Your points stay.' : 'I have nothing saved about you here.');
+});
+def('hardtopics', 'admin', 'AI teacher', 'what the group finds hard', async (x) => {
+  const list = memory.groupTopics(x.store, x.chat).filter((t) => t.score > 0).slice(0, 8);
+  if (!list.length) return x.reply('Nothing stands out yet. Quizzes and questions show me what is hard.');
+  return x.reply(`🧩 *Hard for this group*\n${list.map((t, i) => `${i + 1}. ${t.topic}: ${t.weak} ${t.weak === 1 ? 'student' : 'students'} struggling`).join('\n')}\n\nTeach the first one again with ${x.p}revise`);
+});
+def('revise', 'admin', 'AI teacher', 'a class on what the group finds hardest', async (x) => {
+  const t = memory.groupTopics(x.store, x.chat).find((e) => e.score > 0);
+  if (!t) return x.reply('Nothing stands out as hard yet. Give a quiz first.');
+  const r = await x.guard.startClass(x.chat, `Revision: ${t.topic}`, { by: 'owner' });
+  return r.error ? x.reply(r.error) : null;
+});
+def('post', 'admin', 'Group', '2026-12-26 09:00 text - post a message at a set time (start the text with @all to notify everyone)', async (x) => {
+  const w = parseWhen(x.rest, x.store.state.timezone || 'UTC');
+  if (!w || !w.rest) return x.reply(whenHelp(x, 'post', 'Class starts by 6 today'));
+  if (w.at < Date.now()) return x.reply('That time has already passed.');
+  if (w.at > Date.now() + 90 * 86400000) return x.reply('Pick a time within the next 90 days.');
+  const everyone = /^@all\b/i.test(w.rest);
+  const post = x.store.addPost(x.chat, { text: w.rest.replace(/^@all\b\s*/i, ''), at: w.at, label: w.label, everyone });
+  return x.reply(post ? `🕒 I will post that on ${post.label}${everyone ? ' and notify everyone' : ''}.` : 'Up to 30 messages can wait per group.');
+});
+def('posts', 'admin', 'Group', 'messages waiting to be posted', async (x) => {
+  const list = x.store.posts(x.chat);
+  return x.reply(list.length ? `🕒 *Waiting to be posted*\n${list.map((p, i) => `${i + 1}. ${p.label}: ${p.text.slice(0, 120)}`).join('\n')}\n\nCancel one with ${x.p}cancelpost 1` : 'No messages are waiting.');
+});
+def('cancelpost', 'admin', 'Group', 'number - cancel a waiting message (numbers from posts)', async (x) => {
+  const p = x.store.posts(x.chat)[Number(x.arg) - 1];
+  if (!p) return x.reply(`Use ${x.p}cancelpost 1. See the numbers with ${x.p}posts`);
+  x.store.removePost(x.chat, p.id);
+  return x.reply('🗑️ Cancelled. It will not be posted.');
+});
+def('do', 'owner', 'General', 'say it in your own words - or start with "Shield, ..."', async (x) => {
+  if (!x.guard.brain.ready) return x.reply(AI_OFF);
+  if (!x.rest) return x.reply(`Use ${x.p}do close the group and set a class on Nmap tomorrow at 5pm`);
+  const r = await x.guard.brain.hear({ ...x, text: `shield ${x.rest}` });
+  return r && r.question ? x.guard.askAi({ ...x, question: r.question, quoted: '' }) : r;
+}, { group: false });
 def('daily', 'admin', 'AI teacher', '18:00 [until 2027-01-06] or off - a class every day from the syllabus', async (x) => {
   const usage = `Use ${x.p}daily 18:00, ${x.p}daily 18:00 until 2027-01-06, or ${x.p}daily off`;
   const [time = '', word, date] = x.rest.split(/\s+/);
@@ -657,7 +767,8 @@ async function handle(c) {
     store: guard.store,
     sock: guard.sock,
     s: group ? guard.store.settings(chat) : {},
-    reply: (t, extra = {}) => guard.send(chat, t, { quoted: msg, ...extra }),
+    // The owner's plain words can come from another chat or the dashboard: c.say answers there.
+    reply: c.say || ((t, extra = {}) => guard.send(chat, t, { quoted: c.replyTo || msg, ...extra })),
     run: async (name, fn, ok, extra) => x.reply((await guard.queue.run(name, fn)) ? ok : NOT_ADMIN, extra)
   };
   if (cmd.group && !group) return x.reply(`Use ${p}${cmd.name} inside the group.`);

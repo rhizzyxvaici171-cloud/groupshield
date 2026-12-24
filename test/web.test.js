@@ -98,3 +98,18 @@ test('unlinking WhatsApp needs sign-in and an explicit confirmation', async (t) 
   assert.deepEqual(await (await post('/api/unlink', { confirm: 'unlink' }, cookie)).json(), { remote: true });
   assert.equal(unlinked, 1);
 });
+
+test('the new pages need a sign-in, and check what they are given', async (t) => {
+  const { base, post, login, store } = await setup(t);
+  for (const p of ['do', 'students', 'post', 'message']) assert.equal((await post(`/api/${p}`, { id: G })).status, 401, p);
+  const cookie = await login();
+  assert.equal((await post('/api/do', { text: 'close it' }, { cookie })).status, 400, 'WhatsApp is not connected');
+  const { students } = await (await post('/api/students', { id: G }, { cookie })).json();
+  assert.deepEqual(students, []);
+  assert.equal((await post('/api/students', { id: 'x@g.us' }, { cookie })).status, 400);
+  const at = new Date(Date.now() + 86400000).toISOString().slice(0, 16);
+  assert.equal((await post('/api/post', { id: G, text: 'Hello all', at }, { cookie })).status, 200);
+  assert.equal((await post('/api/post', { id: G, text: 'Hello all', at: '2020-01-01T10:00' }, { cookie })).status, 400);
+  assert.equal(store.posts(G).length, 1);
+  for (const f of ['/ui.js', '/views.js', '/icon.svg', '/mona-sans.woff2']) assert.equal((await fetch(base + f)).status, 200, f);
+});
