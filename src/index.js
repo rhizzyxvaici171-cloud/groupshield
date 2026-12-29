@@ -13,6 +13,7 @@ const { createWeb } = require('./web');
 const { Teacher } = require('./ai');
 const { startKeepAwake } = require('./keepalive');
 const { TtlCache, SentMessages, Health, CIPHERTEXT } = require('./health');
+const { offlineNotice, silentDays, Visitors, NOTICE_MS } = require('./downtime');
 const ids = require('./ids');
 const inbox = require('./inbox');
 
@@ -31,6 +32,8 @@ const app = {
   lastError: '',
   startedAt: Date.now(),
   health: new Health(),
+  visitors: new Visitors(), // outside monitors that can wake a sleeping host
+  offline: null,            // { from, to } when the bot was away for long before this start
   // Shared by every connection, so a reconnect does not start from nothing:
   groupCache: new Map(),       // group -> { at, meta }; also given to WhatsApp's library
   retryCache: new TtlCache(),  // WhatsApp's message retry counters
@@ -252,6 +255,11 @@ async function connect() {
       logger.info('connected to WhatsApp');
       await ensureReceiving(sock);
       await refreshGroups();
+      if (app.offline && !app.offline.told) {
+        app.offline.told = true;
+        const lines = offlineNotice(app.store, app.offline.from, app.offline.to, (jid) => app.groups.find((g) => g.id === jid)?.name || 'your group');
+        if (lines) await guard.alert(lines, { force: true });
+      }
     }
     if (u.connection === 'close') {
       const code = u.lastDisconnect?.error?.output?.statusCode || 0;
@@ -492,8 +500,29 @@ async function main() {
     await new Promise((r) => setTimeout(r, config.startDelaySeconds * 1000));
   }
   if (stopping) return;
-  await storage.init();
+  // A database that is asleep, over its free limit or unreachable must not end
+  // the program: it would restart for ever, showing nothing. Say so and retry.
+  for (let tries = 0; ; tries++) {
+    try {
+      await storage.init();
+      app.lastError = '';
+      break;
+    } catch (e) {
+      if (stopping) return;
+      app.lastError = `The database cannot be used: ${e.message}`;
+      logger.error({ error: e.message, tries }, 'could not load saved data, will retry');
+      await new Promise((r) => setTimeout(r, Math.min(5 * 60000, 5000 * 2 ** Math.min(tries, 6))));
+    }
+  }
+  if (stopping) return;
   app.store = new Store(storage);
+  const lastSeen = Math.max(app.store.state.savedAt || 0, app.store.state.lastStop?.at || 0);
+  if (lastSeen && Date.now() - lastSeen > NOTICE_MS) app.offline = { from: lastSeen, to: Date.now() };
+  if (!app.store.state.offline) {
+    app.store.state.offline = [];
+    for (const gap of silentDays(app.store)) app.store.addOffline(gap.from, gap.to);
+  }
+  if (app.offline) app.store.addOffline(app.offline.from, app.offline.to);
   // Switches saved from the dashboard win over the hosting settings.
   for (const key of ['dryRun', 'blockAttackers']) {
     if (typeof app.store.state[key] === 'boolean') config[key] = app.store.state[key];

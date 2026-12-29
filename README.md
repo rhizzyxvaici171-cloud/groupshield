@@ -35,7 +35,7 @@ You need a GitHub account and about ten minutes. Neon's free plan needs no card,
 1. **Database.** Sign up at [neon.com](https://neon.com), create a project, and copy its connection string. This keeps your WhatsApp login when the free host restarts. It is encrypted before it is stored.
 2. **Bot.** Click **Deploy to Render** above, sign in with GitHub, and paste the connection string into `DATABASE_URL`. The password and encryption key are generated for you.
 3. **Link WhatsApp.** In Render open *Environment* and copy `ADMIN_PASSWORD`. Open your `https://….onrender.com` address, sign in, wait about two minutes for the code, and scan it with **WhatsApp → Linked devices**.
-4. **It keeps itself awake.** Free Render services sleep after 15 minutes without visitors, which drops WhatsApp and misses scheduled classes. The bot visits its own `/healthz` every 10 minutes so it never counts as idle (`KEEP_AWAKE=0` turns this off). It cannot wake itself once asleep, for example after Render restarts it. As a backup, add a free HTTP monitor for `https://your-address/healthz` every 5 minutes at [uptimerobot.com](https://uptimerobot.com).
+4. **It keeps itself awake.** Free Render services sleep after 15 minutes without visitors, which drops WhatsApp and misses scheduled classes. The bot visits its own `/healthz` every 5 minutes (`KEEP_AWAKE=0` turns this off), but **a sleeping bot cannot wake itself**, so something outside must visit it too. Do not skip this: add a free HTTP monitor for `https://your-address/healthz` every 5 minutes at [uptimerobot.com](https://uptimerobot.com). *Settings* on the dashboard shows whether it arrives (**Woken from outside**). As a backup, the `uptime` workflow in this repository does the same less regularly once you set the repository variable `BOT_URL`.
 5. **Protect a group.** Add the bot's number to your group and make it an **admin**. Without admin rights it can only alert you.
 
 ## Say it in your own words
@@ -115,7 +115,9 @@ A WhatsApp bot can look connected while nothing gets through. GroupShield guards
 - **Watchdog:** every 2 minutes it pings WhatsApp's server. Two missed answers, or four failed sends in a row, and it reconnects by itself with the same login.
 - **Group info is cached**, so sending many messages (a class) does not trip WhatsApp's rate limit.
 - **Recent messages are kept**, so when a phone cannot decrypt one, WhatsApp can ask for it again and the student still sees it.
-- **Encryption keys are saved within seconds**, so a restart never brings back stale keys.
+- **The keys that matter are saved within seconds**, so a restart never brings back stale ones. Everything else is saved every 15 minutes and before every stop, so a free database can rest in between: Neon's free plan has 100 compute hours a month, which a database that never rests uses up in under 17 days.
+- **A database that does not answer is retried**, and the dashboard says so, instead of restarting for ever.
+- **It says when it was away.** After more than 45 minutes offline it messages you with the times and the daily classes that did not happen. That time never counts against inactive members.
 - **If another copy takes over the login** (for example briefly during a restart), it tries again after 2, 5, 10 and then 30 minutes, instead of stopping for good.
 - **An AI request that stalls is cut off** after a time limit, so it can never block the questions behind it.
 - **Only the groups it looks after are read.** A personal number can sit in a hundred groups or more. WhatsApp's library decrypts every message one at a time, and on a small free server the line grows faster than it moves, so your `.ping` waits behind thousands of strangers' messages while scheduled jobs still run. So the bot reads direct chats, groups where it is an admin, and groups you have set up (changed a setting or planned a class); everything else is dropped unread. The admin list is refreshed every 20 minutes. Turn on **Read every group** (`.allgroups on`) to read them all anyway.
@@ -241,7 +243,7 @@ web.js   password-protected dashboard
 storage.js   encrypted files or Postgres
 ```
 
-`npm test` runs 149 tests. `npm run demo` opens the dashboard with made-up groups (password `demo`), connected to nothing. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
+`npm test` runs 156 tests. `npm run demo` opens the dashboard with made-up groups (password `demo`), connected to nothing. All samples are synthetic: this repository contains no working crash payloads, and no feature that sends them.
 
 ## Credits
 

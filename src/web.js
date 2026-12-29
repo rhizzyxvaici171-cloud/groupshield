@@ -146,7 +146,7 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhats
         };
       }),
       keepAwake: !!(app.keepAwake && app.keepAwake.enabled),
-      health: app.health ? { ...app.health.snapshot(), storage: app.storageKind || 'file', memoryMb: Math.round(process.memoryUsage().rss / 1048576), lastStop: app.store.state.lastStop || null, hosted: !!config.keepAwakeUrl } : null,
+      health: app.health ? { ...app.health.snapshot(), storage: app.storageKind || 'file', memoryMb: Math.round(process.memoryUsage().rss / 1048576), lastStop: app.store.state.lastStop || null, outside: app.visitors ? app.visitors.snapshot() : null, offline: app.offline || null, hosted: !!config.keepAwakeUrl } : null,
       now: Date.now(),
       clock: localClock(app.store.state.timezone || 'UTC'),
       days: app.store.daysOf(null, 14),
@@ -180,7 +180,10 @@ function createWeb({ app, config, requestPairingCode, refreshGroups, unlinkWhats
 
   async function route(req, res) {
     const url = new URL(req.url, 'http://x').pathname;
-    if (url === '/healthz') return send(res, 200, 'ok');
+    if (url === '/healthz') {
+      if (app.visitors) app.visitors.seen(req.headers);
+      return send(res, 200, 'ok');
+    }
     if (req.method === 'GET' && Object.hasOwn(FILES, url)) {
       const [file, type] = FILES[url];
       return send(res, 200, fs.readFileSync(path.join(PUBLIC, file)), { 'Content-Type': type, ...(type === 'font/woff2' ? { 'Cache-Control': 'public, max-age=2592000' } : {}) });

@@ -1,0 +1,21 @@
+name: uptime
+# Checks that the running bot answers, which also wakes it when the free host
+# has put it to sleep. GitHub often runs these late, so this is a backup: use a
+# real monitor as well (README, step 4).
+# Set the repository variable BOT_URL to your bot's address to turn it on.
+on:
+  schedule:
+    - cron: '3/10 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency: uptime
+jobs:
+  check:
+    if: vars.BOT_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Visit the bot
+        env:
+          BOT_URL: ${{ vars.BOT_URL }}
+        run: curl -fsS --retry 5 --retry-delay 15 --retry-all-errors --max-time 40 -A uptime-check "${BOT_URL%/}/healthz"

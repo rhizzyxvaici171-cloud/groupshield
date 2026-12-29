@@ -75,6 +75,7 @@ function needs(s) {
   if (!s.me && s.status !== 'starting') add('WhatsApp is not linked, so nothing is protected.', '#settings', 'Link it');
   if (s.ai && !s.ai.ready) add('The AI teacher has no key, so it cannot answer or teach.', '#teacher', 'Add a free key');
   if (h.hosted && h.storage !== 'postgres') add('Everything is lost when the server restarts, because no database is set.', '#settings', 'See connection');
+  if (h.hosted && h.outside && !h.outside.steady && s.now - h.startedAt > 45 * 60000) add('Nothing outside visits the bot, so if the host puts it to sleep it stays asleep and misses classes.', '#settings', 'See how to fix it');
   if (h.aiError && s.now - h.aiError.at < 3600000) add(`The AI had a problem ${ago(h.aiError.at, s.now)}.`, '#teacher', 'Check the key');
   if (s.dryRun) add('Test mode is on: the bot sees attacks but deletes and removes nothing.', '#settings', 'Settings');
   for (const g of s.groups) {
@@ -511,12 +512,14 @@ export function connection(s) {
     [h.decryptFailsHour < 5, 'Unreadable messages', h.decryptFailsHour ? `${h.decryptFailsHour} in the last hour` : 'None'],
     [h.storage === 'postgres' || !h.hosted, 'Saved in', h.storage === 'postgres' ? 'Database, survives restarts' : h.hosted ? 'Server disk, lost on restart. Add DATABASE_URL.' : 'This computer'],
     [s.keepAwake || !h.hosted, 'Kept awake', s.keepAwake ? 'Yes' : h.hosted ? 'No' : 'Not needed here'],
+    h.hosted && h.outside ? [h.outside.steady, 'Woken from outside', h.outside.steady ? `Yes, last visit ${ago(h.outside.last, now)}` : `${h.outside.last ? `Last visit ${ago(h.outside.last, now)}, too rare` : 'No visits yet'}. Add a free monitor at uptimerobot.com for ${location.origin}/healthz, every 5 minutes.`] : null,
     [!h.aiError || now - h.aiError.at > 3600000, 'AI', h.aiError && now - h.aiError.at < 3600000 ? `${ago(h.aiError.at, now)}: ${h.aiError.message}` : 'No problems in the last hour']
-  ];
+  ].filter(Boolean);
   const more = [
     ['Reconnects', h.reconnects ? `${h.reconnects}, last ${ago(h.lastReconnect.at, now)}: ${h.lastReconnect.reason}` : 'None needed'],
     ['Running since', h.startedAt ? ago(h.startedAt, now) : 'unknown'],
     ['Last restart', h.lastStop ? `${ago(h.lastStop.at, now)}: ${h.lastStop.reason}` : 'No clean stop recorded'],
+    h.offline ? ['Last time offline', `${Math.round((h.offline.to - h.offline.from) / 60000)} minutes, back ${ago(h.offline.to, now)}`] : null,
     ['Memory', h.memoryMb ? `${h.memoryMb} MB` : 'unknown'],
     ['WhatsApp version', h.waVersion || 'not chosen yet'],
     ['Last drop', h.lastClose ? `${ago(h.lastClose.at, now)}, ${CLOSE_CODES[h.lastClose.code] || 'reason unknown'} (${h.lastClose.code})` : 'None'],
@@ -524,7 +527,7 @@ export function connection(s) {
     ['Marked active', h.activeError || (h.activeAt ? ago(h.activeAt, now) : 'checking')],
     ['Skipped messages', s.switches && s.switches.allGroups ? 'Reading every group' : `${(h.ignored || 0).toLocaleString()} from groups it does not guard`],
     ['Odd notices answered', Object.entries(h.unhandled || {}).map(([k, v]) => `${k} ${v.n}`).join(', ') || 'None']
-  ];
+  ].filter(Boolean);
   return [
     ...rows.map(([ok, k, v]) => el('li', { className: ok ? 'fine' : 'wrong' }, el('i', { title: ok ? 'Fine' : 'Needs a look' }), el('b', {}, k), el('span', {}, v))),
     ...more.map(([k, v]) => el('li', { className: 'info' }, el('i', {}), el('b', {}, k), el('span', {}, String(v))))

@@ -195,6 +195,7 @@ class Store {
   writeNow() {
     clearTimeout(this.saveTimer);
     this.saveTimer = null;
+    this.state.savedAt = Date.now(); // so a restart can tell how long the bot was away
     this.storage.set('app:state', JSON.stringify(this.state));
   }
 
@@ -413,6 +414,35 @@ class Store {
   lastSeen(jid, id) {
     const g = this._group(jid);
     return Math.max((g.activity[id] || {}).last || 0, (g.joined || {})[id] || 0, Date.parse(g.since) || 0);
+  }
+
+  /**
+   * The bot was off between two moments, so nobody could be seen. That time
+   * must never count as a member's silence. Members already warned could not
+   * answer in time either: they go back to 'reminded' and get the full days.
+   */
+  addOffline(from, to) {
+    this.state.offline = [...(this.state.offline || []), { from, to }].slice(-30);
+    for (const g of Object.values(this.state.groups)) {
+      for (const [id, entry] of Object.entries(g.inactive || {})) {
+        if (entry.stage === 'warned') g.inactive[id] = { stage: 'nudged', at: to };
+      }
+    }
+    this.save(true);
+  }
+
+  /** how long the bot has been off since a moment */
+  offlineSince(since) {
+    let total = 0;
+    let end = since;
+    for (const o of [...(this.state.offline || [])].sort((a, b) => a.from - b.from)) {
+      const start = Math.max(o.from, end);
+      if (o.to > start) {
+        total += o.to - start;
+        end = o.to;
+      }
+    }
+    return total;
   }
 
   // ---- weekly points, for the student of the week ----

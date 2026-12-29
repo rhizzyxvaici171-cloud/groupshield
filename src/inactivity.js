@@ -9,7 +9,8 @@
  *
  * Any message or reaction at any step starts them over. Admins, owners,
  * trusted members and the bot itself are never touched. New members get N
- * days from the day they joined, and the bot only counts days it has watched.
+ * days from the day they joined, and the bot only counts days it has watched:
+ * time it was offline does not count.
  */
 
 const ids = require('./ids');
@@ -42,16 +43,18 @@ async function morningCheck(guard, jid, { now = Date.now(), removeAt }) {
   if (!meta) return { error: 'no group info' };
   const g = guard.store.inactiveState(jid);
   const limit = s.inactiveDays * DAY;
+  // Time the bot itself was off is not the member's silence.
+  const silentFor = (since) => now - since - guard.store.offlineSince(since);
   const nudge = [];
   const warn = [];
   for (const m of eligible(guard, jid, meta)) {
     const state = g.inactive[m.jid];
     if (!state) {
-      if (now - guard.store.lastSeen(jid, m.jid) >= limit) {
+      if (silentFor(guard.store.lastSeen(jid, m.jid)) >= limit) {
         nudge.push(m.jid);
         guard.store.setInactive(jid, m.jid, { stage: 'nudged', at: now });
       }
-    } else if (state.stage === 'nudged' && now - state.at >= limit) {
+    } else if (state.stage === 'nudged' && silentFor(state.at) >= limit) {
       warn.push(m.jid);
       guard.store.setInactive(jid, m.jid, { stage: 'warned', at: now, removeAt });
     }

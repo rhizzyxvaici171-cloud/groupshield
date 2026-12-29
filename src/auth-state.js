@@ -12,12 +12,24 @@ function createAuthState(storage, baileys, { isActive = () => true } = {}) {
     const raw = storage.get(key);
     return raw === null ? null : JSON.parse(raw, BufferJSON.reviver);
   };
-  const write = (key, value) => {
+  const write = (key, value, options) => {
     if (!isActive()) return;
-    storage.set(key, value ? JSON.stringify(value, BufferJSON.replacer) : null);
+    storage.set(key, value ? JSON.stringify(value, BufferJSON.replacer) : null, options);
   };
 
   const creds = read('auth:creds') || initAuthCreds();
+  /**
+   * Another member's group key moves forward with every message they send. An
+   * older copy still reads the newer messages, so those updates can wait;
+   * saving each one kept the database awake day and night, which uses up a
+   * free plan's monthly hours. New keys, and the bot's own, are saved at once.
+   */
+  const canWait = (type, id, value) => {
+    if (type !== 'sender-key' || !value || storage.get(`auth:${type}:${id}`) === null) return false;
+    const sender = String(id).split('::')[1] || '';
+    const me = [creds.me?.id, creds.me?.lid].filter(Boolean).map((x) => x.split(/[:@]/)[0]);
+    return !!sender && me.length > 0 && !me.includes(sender.split('_')[0]);
+  };
   return {
     state: {
       creds,
@@ -33,7 +45,7 @@ function createAuthState(storage, baileys, { isActive = () => true } = {}) {
         },
         set: async (data) => {
           for (const type of Object.keys(data)) {
-            for (const [id, v] of Object.entries(data[type])) write(`auth:${type}:${id}`, v);
+            for (const [id, v] of Object.entries(data[type])) write(`auth:${type}:${id}`, v, { relaxed: canWait(type, id, v) });
           }
         }
       }

@@ -166,14 +166,15 @@ class Storage {
     if (this.soon.unref) this.soon.unref();
   }
 
-  set(key, value) {
+  /** relaxed: this key may wait for the next batch even if its kind is critical */
+  set(key, value, { relaxed = false } = {}) {
     if (this.readOnly) return;
     if (value === null || value === undefined) this.mem.delete(key);
     else this.mem.set(key, value);
     this.dirty.add(key);
     // Keys whose loss leaves the bot connected but unable to send or read:
     // the login itself, one-time pre-keys, and the bot's own group sender keys.
-    if (CRITICAL.test(key)) this.flushSoon();
+    if (CRITICAL.test(key) && !relaxed) this.flushSoon();
     else this._schedule(this.flushMs);
   }
 
